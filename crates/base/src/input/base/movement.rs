@@ -294,7 +294,19 @@ impl<M: InputModeKind> InputBaseState<M> {
     /// reads from the right, so Right moves back toward its start. Source code
     /// stays left to right in any layout direction.
     pub(super) fn arrows_mirrored(&self, cx: &App) -> bool {
-        crate::LayoutDirection::global(cx).is_rtl() && !self.is_code_editor()
+        if self.is_code_editor() {
+            return false;
+        }
+        // Bisim: the paragraph the caret is in decides, by its first strong
+        // character, as `LineLayout::start_align` aligns it; one with no
+        // strong character follows the layout direction.
+        let row = self.text.offset_to_point(self.cursor()).row;
+        let line: String = self.text.slice_line(row).into();
+        match unicode_bidi::get_base_direction(line.as_str()) {
+            unicode_bidi::Direction::Rtl => true,
+            unicode_bidi::Direction::Ltr => false,
+            unicode_bidi::Direction::Mixed => crate::LayoutDirection::global(cx).is_rtl(),
+        }
     }
 
     pub(super) fn left(&mut self, _: &MoveLeft, window: &mut Window, cx: &mut Context<Self>) {
