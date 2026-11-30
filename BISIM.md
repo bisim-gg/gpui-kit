@@ -196,8 +196,9 @@ Run on Windows on 2026-11-30 against the fork, `v0.11.0` itself fails nine
 of these 557 tests (folding, the active line, gutter typography, the left
 scrollbar's overview ruler, an inline token hover, a cached parent, two
 scroll bounce tests and a scrollbar drag); with the patches the same nine
-fail and nothing else. Whether they also fail against crates.io GPUI on
-Windows was not checked. `gpui-component`'s `theme`, `scroll` and
+fail and nothing else. Unpatched `v0.11.0` against crates.io `gpui-fast`
+0.1.19 (no `--config`) fails the same nine on Windows, so they are neither
+these patches' nor Bisim's GPUI fork's. `gpui-component`'s `theme`, `scroll` and
 `message_scroller` tests pass (126). `cargo clippy -p gpui-base -p
 gpui-component` with the `gpui-fast` features and the same patches is
 clean. Neither GPUI Kit's default configuration nor C and D alone against
