@@ -128,8 +128,9 @@ upstream does while it is unset. `gpui::Glass` exists only in Bisim's
 fork, so this patch compiles only against it.
 
 **G.** `crates/base/src/input/base/movement.rs` (`left`, `right`,
-`collapsed_by_arrow` and the two functions it reads directions with),
-`state.rs` (`start_of_line_at`, `end_of_line_at`, `row_of`). Arrow keys as
+`collapsed_by_arrow` and the two functions it reads directions with,
+`home`, `end`), `state.rs` (`home_target`, `end_target`, `row_of`,
+`select_to_start_of_line`, `select_to_end_of_line`). Arrow keys as
 Bisim's web composer has them. The composer is a contenteditable with
 `unicode-bidi: plaintext` in a page whose `dir` is the interface's; its key
 handler leaves Left, Right, Home and End to the browser. What the browser
@@ -165,8 +166,10 @@ same answer in every one of 530 series. What it found:
 - Home and End go to the start and the end of the wrapped row the caret is
   on, and stay there when pressed again; with Shift they select to there.
   GPUI Kit's textarea went to the ends of the whole paragraph. G does it
-  for a soft-wrapped textarea; a code editor still goes on to the line's
-  ends on a second press, as before. Left as it is: the browser's End stops
+  for a soft-wrapped textarea, in Home, End and Shift with them alone;
+  deleting to a line's start or end and the indentation of a new line
+  still read the whole line (`start_of_line_at`, `end_of_line_at`), and a
+  code editor still goes on to the line's ends on a second press. Left as it is: the browser's End stops
   before the last space of a row when that space ends a Latin run inside a
   Persian paragraph, in the middle of the row on screen.
 - Not copied, on purpose: the browser extends a selection with Shift+Left and
@@ -175,7 +178,15 @@ same answer in every one of 530 series. What it found:
   so in a line of the other direction Shift+Left selects the opposite way
   to where Left moves. GPUI Kit keeps Shift with the plain arrows, by the
   line (patch C). That is the browser's answer wherever the line reads as the
-  element does, which is every message of one paragraph in a textarea.
+  element does: in a `dir="auto"` textarea, every message of one
+  paragraph. The web composer's element is the page, so there, in the
+  Persian interface, Shift+Left on an English line selects to the right
+  and Shift+Right to the left; GPUI Kit's select the way Left and Right
+  move. To copy the composer exactly, `select_left` and `select_right`
+  would take their direction from the window instead of
+  `arrows_mirrored`. Where a selection's two ends read differently, the
+  composer also falls back to the page's direction rather than the
+  text's, as `text_reads_rtl` does here.
 - Not changed: on Windows, the browser's Ctrl+Right goes to the start of the
   next word, GPUI Kit's (like VS Code's) to the end of the word.
 - Up and Down go by the caret's x in both.
