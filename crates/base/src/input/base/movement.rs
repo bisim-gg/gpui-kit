@@ -310,23 +310,81 @@ impl<M: InputModeKind> InputBaseState<M> {
     }
 
     pub(super) fn left(&mut self, _: &MoveLeft, window: &mut Window, cx: &mut Context<Self>) {
+        // Bisim: a selection collapses to the side the browser's composer puts
+        // the caret on (`collapsed_by_arrow`).
+        let collapse = |s: &Self, sel: &CursorSelection| s.collapsed_by_arrow(sel, true);
         if self.arrows_mirrored(cx) {
-            self.move_forward(window, cx);
+            self.move_forward(collapse, window, cx);
         } else {
-            self.move_backward(window, cx);
+            self.move_backward(collapse, window, cx);
         }
     }
 
     pub(super) fn right(&mut self, _: &MoveRight, window: &mut Window, cx: &mut Context<Self>) {
+        // Bisim: as `left`.
+        let collapse = |s: &Self, sel: &CursorSelection| s.collapsed_by_arrow(sel, false);
         if self.arrows_mirrored(cx) {
-            self.move_backward(window, cx);
+            self.move_backward(collapse, window, cx);
         } else {
-            self.move_forward(window, cx);
+            self.move_forward(collapse, window, cx);
         }
     }
 
-    /// Moves every caret one character toward the start of the text.
-    fn move_backward(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    /// Bisim: where a plain Left (`left`) or Right puts the caret when `sel`
+    /// is a selection, as the browser does in Bisim's web composer: on the
+    /// selection's start when it reads left to right, else on its end, Left;
+    /// the other side, Right. A selection reads as both of its ends do, or,
+    /// where they differ, as the whole text does (its first strong
+    /// character, a `dir="auto"` textarea's direction). An end reads as the
+    /// character after it in a right-to-left paragraph and as the one before
+    /// it in a left-to-right one (the paragraph itself at its edge), which
+    /// is what the browser answers for every selection tried
+    /// (`test_arrows_collapse_a_selection_as_the_browser_does`).
+    pub(super) fn collapsed_by_arrow(&self, sel: &CursorSelection, left: bool) -> usize {
+        let (start, end) = (self.reads_rtl_at(sel.start), self.reads_rtl_at(sel.end));
+        let rtl = if start == end {
+            start
+        } else {
+            self.text_reads_rtl()
+        };
+        if left != rtl { sel.start } else { sel.end }
+    }
+
+    /// Bisim: the direction at `offset` for [`Self::collapsed_by_arrow`].
+    fn reads_rtl_at(&self, offset: usize) -> bool {
+        let point = self.text.offset_to_point(offset);
+        let line: String = self.text.slice_line(point.row).into();
+        let bidi = unicode_bidi::BidiInfo::new(&line, None);
+        let Some(paragraph) = bidi.paragraphs.first() else {
+            return false;
+        };
+        let column = point.column.min(line.len());
+        if paragraph.level.is_rtl() {
+            bidi.levels.get(column).is_none_or(|level| level.is_rtl())
+        } else {
+            column > 0 && bidi.levels[column - 1].is_rtl()
+        }
+    }
+
+    /// Bisim: whether the text's first strong character reads right to left.
+    fn text_reads_rtl(&self) -> bool {
+        (0..self.text.lines_len())
+            .map(|row| {
+                let line: String = self.text.slice_line(row).into();
+                unicode_bidi::get_base_direction(line.as_str())
+            })
+            .find(|direction| *direction != unicode_bidi::Direction::Mixed)
+            == Some(unicode_bidi::Direction::Rtl)
+    }
+
+    /// Moves every caret one character toward the start of the text; a
+    /// selection collapses where `collapse` says (Bisim).
+    fn move_backward(
+        &mut self,
+        collapse: impl Fn(&Self, &CursorSelection) -> usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         // With a lone cursor at the very start there is nowhere to move.
         // Propagate the keystroke so an ancestor (e.g. a navigable command
         // palette) can act on it. This is harmless when nothing is bound there.
@@ -342,7 +400,8 @@ impl<M: InputModeKind> InputBaseState<M> {
                 let offset = if sel.is_empty() {
                     s.previous_boundary(sel.cursor_offset())
                 } else {
-                    sel.start
+                    // Bisim: the side the arrow collapses it to.
+                    collapse(s, sel)
                 };
                 (offset, s.preferred_column_for(offset), false)
             },
@@ -352,8 +411,14 @@ impl<M: InputModeKind> InputBaseState<M> {
         );
     }
 
-    /// Moves every caret one character toward the end of the text.
-    fn move_forward(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    /// Moves every caret one character toward the end of the text; a
+    /// selection collapses where `collapse` says (Bisim).
+    fn move_forward(
+        &mut self,
+        collapse: impl Fn(&Self, &CursorSelection) -> usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         // Mirror `move_backward`: a lone cursor at the end of the text has nowhere to
         // move, so let the keystroke bubble to an ancestor.
         if self.selections.is_single()
@@ -369,7 +434,8 @@ impl<M: InputModeKind> InputBaseState<M> {
                 let offset = if sel.is_empty() {
                     s.next_boundary(sel.cursor_offset())
                 } else {
-                    sel.end
+                    // Bisim: the side the arrow collapses it to.
+                    collapse(s, sel)
                 };
                 (offset, s.preferred_column_for(offset), false)
             },
