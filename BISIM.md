@@ -1,0 +1,196 @@
+# Bisim's GPUI Kit fork
+
+This is GPUI Kit as Bisim (bisim.gg) uses it: upstream's `v0.11.0`, the
+version Bisim's desktop app takes from crates.io, with a few patches on
+branch `bisim`. Nothing here is pushed; `origin` is still
+`longbridge/gpui-kit`, and a GitHub fork waits for the go-ahead.
+
+## Why it exists
+
+Bisim's desktop app runs GPUI Kit on Bisim's GPUI fork (gpui-fast with
+Persian and right-to-left support; its `docs/bisim.md` has the detail). That
+fork owns direction: it mirrors layouts the way rtlcss mirrors a
+stylesheet, gives each paragraph its own base direction (`dir="auto"`), and
+maps carets and clicks through bidi text. GPUI Kit's own right-to-left model
+would mirror a second time, so the app keeps GPUI Kit's direction
+(`LayoutDirection::global`) left to right. Most of GPUI Kit then works as it
+is. What does not, because GPUI Kit decides it itself, is patched here:
+
+- the textarea shapes each visual row as a line of its own, so a row took
+  its own base direction instead of its paragraph's;
+- a selection was one rectangle per row, wrong where a row mixes
+  directions;
+- Left and Right followed the application's direction, not the paragraph's;
+- a scrollbar sat on the right whatever the interface's direction.
+
+Every change carries a `Bisim:` comment, so `git grep -n "Bisim:"` lists
+them all.
+
+## The patches
+
+One commit each, plus a test and a follow-up: C's arrow keys test is its
+own commit, and D is the Base layer, the component layer and a clippy
+allowance.
+
+| | Commit | Needs Bisim's GPUI fork |
+|---|---|---|
+| A | `input: Shape every row of a wrapped paragraph with its base direction` | yes |
+| B | `input: Paint a selection in pieces where a row mixes directions` | yes |
+| C | `input: Mirror Left and Right by the caret's paragraph`, `input: Test arrow keys by the caret's paragraph` | no: could go upstream as it is |
+| D | `scrollbar: Take a default placement from the theme`, `message_scroller: Take a scrollbar placement, and the theme's by default`, `input: Allow the scrollbar snapshot its placement argument` | no: could go upstream as it is |
+
+**A.** `crates/base/src/input/base/element.rs`, `layout_lines`. The textarea
+wraps a paragraph itself and shapes each visual row with `shape_line`. With
+the base direction taken per row, a row of a Persian paragraph that starts
+with a Latin word ("Bisim desktop ...") was laid out left to right, its
+words out of order. Every row is now shaped with its paragraph's direction,
+the one `LineLayout::start_align` already aligns it by, through
+`Window::with_text_style` and the fork's `TextStyleRefinement::text_direction`.
+Upstream GPUI has no way to give a line its base direction, so this patch
+compiles only against Bisim's fork.
+
+**B.** `element.rs`, `layout_range_corners`, `layout_match_range` and the
+frame decorations; `crates/base/src/input/editor/display_map/inline_line.rs`.
+A selection was painted from the caret position of its start to that of its
+end on each row. In a row that mixes directions the selected characters can
+lie apart ("Dis" of "Discord" in a Persian row is on the word's left, its
+"cord" between it and the Persian text), and other characters were
+highlighted. Each row now gets a rectangle for each piece, from the fork's
+`ShapedLine::x_ranges_for_range`; rows in one piece keep upstream's outline,
+and a frame decoration keeps one rectangle per row around the pieces.
+
+**C.** `crates/base/src/input/base/movement.rs`, `arrows_mirrored`. Left and
+Right were mirrored by `LayoutDirection::global` alone: with it left to
+right, Left moved the caret right in a Persian paragraph; with it right to
+left, an English paragraph's arrows were reversed. Now the paragraph the
+caret is in decides, by its first strong character, as `start_align` aligns
+it; a paragraph with no strong character follows the layout direction as
+before. Code editors stay unmirrored. The arrow keys test follows the new
+rule.
+
+**D.** `crates/base/src/theme.rs`, `scrollbar.rs`, `input/base/state.rs` and
+`element.rs`; `crates/component/src/theme/mod.rs`, `message_scroller.rs`.
+A scrollbar sat bottom right unless placed itself. `ScrollbarTheme` now
+carries a placement as it carries a mode, and every scrollbar not placed
+itself takes it, the textarea's own included (`scrollbar_placement` on its
+state still overrides). The component `Theme` has `scrollbar_placement`,
+carried to the Base theme with the mode so `sync_base` keeps it, and
+`MessageScroller::scrollbar_placement` places one scroller's scrollbar
+itself. An interface that reads right to left sets
+`ScrollbarPlacement::BottomLeft`, as Discord does in Persian and a browser
+does for `dir="rtl"`:
+
+```rust
+gpui_kit::component::Theme::update(cx, |theme| {
+    theme.scrollbar_placement = gpui_kit::component::scroll::ScrollbarPlacement::BottomLeft;
+});
+```
+
+## Not patched
+
+Left to the app, or still open:
+
+- Popovers and dropdown menus are placed by GPUI Kit's `Positioner` from
+  its own direction, so they open from the trigger's left edge. The app
+  passes the corner by its own direction (`Popover::anchor(Anchor::TopRight)`,
+  `dropdown_menu_with_anchor(Anchor::TopRight, ..)` when right to left).
+- A submenu's chevron points by GPUI Kit's direction, and the key that
+  enters a submenu is the one for the side GPUI Kit chose, which can differ
+  from where the fork's mirroring draws it.
+- Tooltips, `Select`, date pickers, sheets and notifications were not
+  checked.
+
+## Using it from the app
+
+The app (`desktop-native`, beside this repo) patches every GPUI Kit crate in
+its graph to this checkout, next to the GPUI fork's. Its whole
+`[patch.crates-io]` block becomes:
+
+```toml
+[patch.crates-io]
+gpui-pre = { path = "../gpui-fast/compat/gpui-pre" }
+gpui-pre-platform = { path = "../gpui-fast/compat/gpui-pre-platform" }
+gpui-pre-macros = { path = "../gpui-fast/compat/gpui-pre-macros" }
+gpui-pre-sum-tree = { path = "../gpui-fast/compat/gpui-pre-sum-tree" }
+gpui-pre-web = { path = "../gpui-fast/compat/gpui-pre-web" }
+gpui-pre-reqwest-client = { path = "../gpui-fast/compat/gpui-pre-reqwest-client" }
+# GPUI Kit 0.11.0 compiles its GPUI Fast code paths only under its `gpui-fast`
+# feature, which names these crates.io packages; the fork stands in for them
+# too (its compat/README.md).
+gpui-fast = { path = "../gpui-fast/compat/gpui-fast" }
+gpui-fast-platform = { path = "../gpui-fast/compat/gpui-fast-platform" }
+gpui-fast-web = { path = "../gpui-fast/compat/gpui-fast-web" }
+# Bisim's GPUI Kit fork (branch bisim from v0.11.0, its BISIM.md): every GPUI
+# Kit crate the graph uses, at the version the app asks for.
+gpui-kit = { path = "../gpui-kit/crates/kit" }
+gpui-base = { path = "../gpui-kit/crates/base" }
+gpui-component = { path = "../gpui-kit/crates/component" }
+gpui-component-macros = { path = "../gpui-kit/crates/component-macros" }
+gpui-kit-assets = { path = "../gpui-kit/crates/assets" }
+# The fork's own workspace patches these crates.io packages (its root
+# Cargo.toml); a patch only applies inside the workspace that declares it, so
+# they are carried over here.
+async-process = { git = "https://github.com/zed-industries/async-process.git", rev = "0b6d6713570af61806e1e5cb40e0f757cb93fd9d" }
+async-task = { git = "https://github.com/zed-industries/async-task.git", rev = "015845a19fc31752c02367567d3b8900a406f9da" }
+calloop = { git = "https://github.com/zed-industries/calloop" }
+```
+
+The app's dependency stays `gpui-kit = { version = "0.11.0", features =
+["gpui-fast"] }`: the path crates are 0.11.0, so the patch matches.
+`cargo tree` then shows `gpui-kit`, `gpui-base`, `gpui-component`,
+`gpui-component-macros` and `gpui-kit-assets` from `../gpui-kit/crates`. On
+Windows Cargo says the `calloop` patch was not used (it is for Linux), and
+in a graph with no HTTP client it says the same of `gpui-pre-reqwest-client`;
+both are harmless.
+
+## Syncing with a new GPUI Kit release
+
+1. `git fetch origin --tags`.
+2. Start the new branch from the release's tag and replay the patches on it:
+   `git rebase --onto v<new> v0.11.0 bisim` (or a new branch from the tag
+   and `git cherry-pick v0.11.0..bisim`). Each patch is one small commit, and
+   `git grep -n "Bisim:"` shows where they sit.
+3. Drop a patch upstream has taken in some form; C and D are the likely
+   ones. Re-read A and B against the new `layout_lines` and
+   `layout_range_corners`.
+4. Match the GPUI pins: GPUI Kit pins its GPUI snapshots exactly (root
+   `Cargo.toml`, `gpui-pre`, `gpui-fast`); Bisim's GPUI fork's `compat/`
+   crates must carry those versions, or the app's patch is not used.
+5. Bump the app's `gpui-kit` version to the release, so the path crates
+   match it, and update this page's table and block.
+6. Build the app, check `cargo tree` for the path crates and no unused GPUI
+   Kit patch, and run GPUI Kit's tests against the fork (below).
+
+## Testing against Bisim's GPUI fork
+
+GPUI Kit's own workspace builds against crates.io GPUI, where A and B do not
+compile. Its tests run against the fork with the patches given on the
+command line, which leaves the repo's files alone (`Cargo.lock` aside:
+`git checkout Cargo.lock` after):
+
+```sh
+F=../gpui-fast/compat
+cargo test -p gpui-base --features gpui-fast,test-support --lib \
+  --config "patch.crates-io.gpui-pre.path=\"$F/gpui-pre\"" \
+  --config "patch.crates-io.gpui-pre-platform.path=\"$F/gpui-pre-platform\"" \
+  --config "patch.crates-io.gpui-pre-macros.path=\"$F/gpui-pre-macros\"" \
+  --config "patch.crates-io.gpui-pre-sum-tree.path=\"$F/gpui-pre-sum-tree\"" \
+  --config "patch.crates-io.gpui-pre-web.path=\"$F/gpui-pre-web\"" \
+  --config "patch.crates-io.gpui-pre-reqwest-client.path=\"$F/gpui-pre-reqwest-client\"" \
+  --config "patch.crates-io.gpui-fast.path=\"$F/gpui-fast\"" \
+  --config "patch.crates-io.gpui-fast-platform.path=\"$F/gpui-fast-platform\"" \
+  --config "patch.crates-io.gpui-fast-web.path=\"$F/gpui-fast-web\"" \
+  --config 'patch.crates-io.async-process.git="https://github.com/zed-industries/async-process.git"' \
+  --config 'patch.crates-io.async-process.rev="0b6d6713570af61806e1e5cb40e0f757cb93fd9d"' \
+  --config 'patch.crates-io.async-task.git="https://github.com/zed-industries/async-task.git"' \
+  --config 'patch.crates-io.async-task.rev="015845a19fc31752c02367567d3b8900a406f9da"' \
+  -- input:: scrollbar theme
+```
+
+Run on Windows on 2026-11-30 against the fork, `v0.11.0` itself fails nine
+of these 557 tests (folding, the active line, gutter typography, the left
+scrollbar's overview ruler, an inline token hover, a cached parent, two
+scroll bounce tests and a scrollbar drag); with the patches the same nine
+fail and nothing else. Whether they also fail against crates.io GPUI on
+Windows was not checked. `cargo clippy -p gpui-base -p gpui-component` with
+the `gpui-fast` features and the same patches is clean.
