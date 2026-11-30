@@ -2898,6 +2898,21 @@ impl<M: InputModeKind, R: EditorLineNumberRenderer> TextElement<M, R> {
 
         for (vi, &buffer_line) in last_layout.visible_buffer_lines.iter().enumerate() {
             let line_text: String = display_text.slice_line(buffer_line).into();
+            // Bisim: every row of a paragraph is shaped with the paragraph's
+            // base direction, its first strong character's, the one
+            // `LineLayout::start_align` aligns it by. Shaped alone, a row
+            // takes its own, and a row of a right-to-left paragraph that
+            // starts with a Latin word reads left to right. Needs Bisim's
+            // GPUI fork (`TextStyleRefinement::text_direction`).
+            let row_direction = match unicode_bidi::get_base_direction(line_text.as_str()) {
+                unicode_bidi::Direction::Rtl => Some(gpui::TextDirection::Rtl),
+                unicode_bidi::Direction::Ltr => Some(gpui::TextDirection::Ltr),
+                unicode_bidi::Direction::Mixed => None,
+            }
+            .map(|direction| gpui::TextStyleRefinement {
+                text_direction: Some(direction),
+                ..Default::default()
+            });
             let line_item = state
                 .display_map
                 .line(buffer_line)
@@ -2937,9 +2952,12 @@ impl<M: InputModeKind, R: EditorLineNumberRenderer> TextElement<M, R> {
                 let sub_line: SharedString = line_text[range.clone()].to_string().into();
                 let line_runs =
                     align_runs_to_char_boundaries(&sub_line, &line_runs).unwrap_or(line_runs);
-                let mut shaped_line = window
-                    .text_system()
-                    .shape_line(sub_line, font_size, &line_runs, None);
+                // Bisim: shaped with its paragraph's base direction (above).
+                let mut shaped_line = window.with_text_style(row_direction.clone(), |window| {
+                    window
+                        .text_system()
+                        .shape_line(sub_line, font_size, &line_runs, None)
+                });
                 expand_tabs(&mut shaped_line, tab_stop);
 
                 line_has_background |= has_background(&line_runs);
