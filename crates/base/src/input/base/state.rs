@@ -2019,8 +2019,31 @@ impl<M: InputModeKind> InputBaseState<M> {
                 }
             }
         }
+        // Bisim: a textarea's Home goes to the start of the row the caret is
+        // drawn on, and stays there, as in Chromium (`row_of`).
+        if let Some(range) = self.row_of(offset, line_end_affinity) {
+            return logical_start + range.start;
+        }
 
         logical_start
+    }
+
+    /// Bisim: the byte range, within its line, of the wrapped row the caret
+    /// at `offset` is drawn on, in a soft-wrapped textarea (not a code
+    /// editor, whose Home and End go on to the line's ends).
+    fn row_of(&self, offset: usize, line_end_affinity: bool) -> Option<Range<usize>> {
+        if !self.soft_wrap || self.is_code_editor() {
+            return None;
+        }
+        let row = self.text.offset_to_point(offset).row;
+        let wrap_point = self
+            .display_map
+            .offset_to_wrap_display_point_with_affinity(offset, line_end_affinity);
+        self.display_map
+            .line(row)?
+            .wrapped_lines
+            .get(wrap_point.local_row)
+            .cloned()
     }
 
     /// Get end of line byte offset for the given `offset`.
@@ -2051,6 +2074,11 @@ impl<M: InputModeKind> InputBaseState<M> {
                     return visual_end;
                 }
             }
+        }
+        // Bisim: a textarea's End goes to the end of the row the caret is
+        // drawn on, and stays there, as in Chromium (`row_of`).
+        if let Some(range) = self.row_of(offset, line_end_affinity) {
+            return logical_start + range.end;
         }
 
         logical_end
@@ -13248,6 +13276,199 @@ mod tests {
         });
         cx.update(|window, cx| input.update(cx, |s, cx| s.right(&MoveRight, window, cx)));
         assert_eq!(selection(&mut cx).2, 5);
+    }
+
+    /// Bisim: the byte offset of each character boundary of `text`, by
+    /// character index (Chromium reports offsets in characters).
+    fn byte_offsets(text: &str) -> Vec<usize> {
+        text.char_indices()
+            .map(|(ix, _)| ix)
+            .chain([text.len()])
+            .collect()
+    }
+
+    /// Bisim: where a plain Left and Right put the caret for a selection, as
+    /// Chromium 158 and Electron 43 (Chromium 150) do in a `dir="auto"`
+    /// textarea, for every selection of up to six characters: `s` for Left to
+    /// its start and Right to its end, `e` for the reverse; one word per start,
+    /// in characters. Driven over the DevTools protocol with real key events.
+    #[gpui::test]
+    fn test_arrows_collapse_a_selection_as_chromium_does(cx: &mut TestAppContext) {
+        let view = multi_line(cx);
+        let mut cx = VisualTestContext::from_window(view.window_handle.into(), cx);
+        let input = view.input;
+        let chromium = [
+            (
+                "سلام Bisim دنیا",
+                "eeeeee eeeeee eeeeee eeeeee eeeeee ssssee ssseee sseeee seeeee eeeeee eeeee eeee eee ee e",
+            ),
+            (
+                "من Bisim و Discord را",
+                "eeeeee eeeeee eeeeee ssssee ssseee sseees seeess eeesss eeeeee eeeeee eeeeee ssssss ssssse ssssee ssseee sseeee seeee eeee eee ee e",
+            ),
+            (
+                "Hello سلام world",
+                "ssssss ssssss ssssss ssssss ssssss ssssss ssssss eeesss eessss esssss ssssss sssss ssss sss ss s",
+            ),
+            ("123 سلام", "sseeee seeeee eeeeee eeeee eeee eee ee e"),
+            (
+                "سلام\n123\nHello",
+                "eeeeee eeeeee eeeeee eeeeee eeeeee ssssss ssssss ssssss ssssss sssss ssss sss ss s",
+            ),
+            (
+                "سلام\n\nHello",
+                "eeeeee eeeeee eeeeee eeeeee eeeeee ssssss sssss ssss sss ss s",
+            ),
+            (
+                "Hello\n\nسلام",
+                "ssssss ssssss ssssss ssssss ssssss ssssss sssss eeee eee ee e",
+            ),
+        ];
+        for (text, sides) in chromium {
+            let offsets = byte_offsets(text);
+            for (start, row) in sides.split(' ').enumerate() {
+                for (len, side) in row.chars().enumerate() {
+                    let end = start + len + 1;
+                    let (start, end) = (offsets[start], offsets[end]);
+                    let (left, right) = if side == 's' {
+                        (start, end)
+                    } else {
+                        (end, start)
+                    };
+                    for (key_left, want) in [(true, left), (false, right)] {
+                        cx.update(|window, cx| {
+                            input.update(cx, |state, cx| {
+                                state.set_value(text, window, cx);
+                                state.set_selected_range(start..end, cx);
+                                if key_left {
+                                    state.left(&MoveLeft, window, cx);
+                                } else {
+                                    state.right(&MoveRight, window, cx);
+                                }
+                                assert_eq!(
+                                    state.cursor(),
+                                    want,
+                                    "{text:?} {start}..{end} {}",
+                                    if key_left { "Left" } else { "Right" }
+                                );
+                            });
+                        });
+                    }
+                }
+            }
+        }
+    }
+
+    /// Bisim: Left and Right with nothing selected, held down from an end, as
+    /// Chromium moves the caret: one character at a time in the order of the
+    /// text, Left forward in a right-to-left paragraph, so inside a Latin
+    /// word of a Persian paragraph Left moves the caret right on screen, in
+    /// the browser too. Between a Persian and an English paragraph the caret
+    /// goes back and forth, also as in Chromium.
+    #[gpui::test]
+    fn test_arrows_walk_as_chromium_does(cx: &mut TestAppContext) {
+        let view = multi_line(cx);
+        let mut cx = VisualTestContext::from_window(view.window_handle.into(), cx);
+        let input = view.input;
+        // Character offsets Chromium reports after each press.
+        let walks: [(&str, bool, usize, &[usize]); 4] = [
+            (
+                "سلام Bisim دنیا",
+                true,
+                0,
+                &[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 15],
+            ),
+            (
+                "سلام Bisim دنیا",
+                false,
+                15,
+                &[14, 13, 12, 11, 10, 9, 8, 7, 6, 5, 4, 3, 2, 1, 0, 0],
+            ),
+            (
+                "Hello سلام world",
+                false,
+                0,
+                &[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 16],
+            ),
+            (
+                "سلام Bisim دنیا\nHello سلام world",
+                true,
+                0,
+                &[
+                    1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 15, 16, 15,
+                ],
+            ),
+        ];
+        for (text, key_left, from, expected) in walks {
+            let offsets = byte_offsets(text);
+            cx.update(|window, cx| {
+                input.update(cx, |state, cx| {
+                    state.set_value(text, window, cx);
+                    state.set_selected_range(offsets[from]..offsets[from], cx);
+                    for (press, want) in expected.iter().enumerate() {
+                        if key_left {
+                            state.left(&MoveLeft, window, cx);
+                        } else {
+                            state.right(&MoveRight, window, cx);
+                        }
+                        assert_eq!(state.cursor(), offsets[*want], "{text:?} press {press}");
+                    }
+                });
+            });
+        }
+    }
+
+    /// Bisim: in a wrapped textarea, Home and End go to the start and the end
+    /// of the row the caret is on, and stay there when pressed again, with
+    /// Shift too, as Chromium does; the caret at a row's end stays drawn on
+    /// that row.
+    #[gpui::test]
+    fn test_home_and_end_go_to_the_ends_of_a_wrapped_row(cx: &mut TestAppContext) {
+        let view = multi_line(cx);
+        let mut cx = VisualTestContext::from_window(view.window_handle.into(), cx);
+        for text in [
+            "abcdef ".repeat(12),
+            "این یک پیام فارسی است که Bisim desktop را در آن می‌نویسیم".to_string(),
+        ] {
+            cx.update(|window, cx| {
+                view.input.update(cx, |state, cx| {
+                    state.set_value(text.clone(), window, cx);
+                    state.display_map.on_layout_changed(Some(px(60.)), cx);
+                    let rows = state.display_map.line(0).unwrap().wrapped_lines.clone();
+                    assert!(rows.len() > 2, "{text:?} wraps");
+                    // A row in the middle, with a character boundary inside it.
+                    let (row, inside) = rows[1..rows.len() - 1]
+                        .iter()
+                        .find_map(|row| {
+                            let inside =
+                                (row.start + 1..row.end).find(|ix| text.is_char_boundary(*ix))?;
+                            Some((row.clone(), inside))
+                        })
+                        .unwrap();
+
+                    state.set_selected_range(inside..inside, cx);
+                    state.home(&MoveHome, window, cx);
+                    assert_eq!(state.cursor(), row.start);
+                    state.home(&MoveHome, window, cx);
+                    assert_eq!(state.cursor(), row.start, "Home again stays");
+
+                    state.end(&MoveEnd, window, cx);
+                    assert_eq!(state.cursor(), row.end);
+                    assert!(state.cursor_line_end_affinity, "drawn at the row's end");
+                    state.end(&MoveEnd, window, cx);
+                    assert_eq!(state.cursor(), row.end, "End again stays");
+                    state.home(&MoveHome, window, cx);
+                    assert_eq!(state.cursor(), row.start, "Home from the row's end");
+
+                    state.set_selected_range(inside..inside, cx);
+                    state.select_to_start_of_line(&SelectToStartOfLine, window, cx);
+                    assert_eq!(state.selected_range(), row.start..inside);
+                    state.set_selected_range(inside..inside, cx);
+                    state.select_to_end_of_line(&SelectToEndOfLine, window, cx);
+                    assert_eq!(state.selected_range(), inside..row.end);
+                });
+            });
+        }
     }
 
     #[gpui::test]
