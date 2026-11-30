@@ -13227,11 +13227,27 @@ mod tests {
         });
         assert_eq!(selection(&mut cx).2, text.find(' ').unwrap());
 
-        // Left to right keeps the logical meaning.
+        // Bisim: the paragraph decides, not the layout direction. A
+        // right-to-left paragraph stays mirrored in a left-to-right layout...
         cx.update(|_, cx| crate::LayoutDirection::Ltr.set_global(cx));
         place(&mut cx, 4);
         cx.update(|window, cx| input.update(cx, |s, cx| s.right(&MoveRight, window, cx)));
-        assert_eq!(selection(&mut cx).2, 6);
+        assert_eq!(selection(&mut cx).2, 2);
+
+        // ...and a left-to-right one keeps the logical meaning in a
+        // right-to-left layout.
+        cx.update(|_, cx| crate::LayoutDirection::Rtl.set_global(cx));
+        cx.update(|window, cx| {
+            input.update(cx, |state, cx| {
+                state.set_value("hello world", window, cx);
+                let id = state.selections.generate_id();
+                state
+                    .selections
+                    .replace_all(vec![CursorSelection::new(id, 4, 4)]);
+            });
+        });
+        cx.update(|window, cx| input.update(cx, |s, cx| s.right(&MoveRight, window, cx)));
+        assert_eq!(selection(&mut cx).2, 5);
     }
 
     #[gpui::test]
