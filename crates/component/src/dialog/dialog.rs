@@ -795,7 +795,14 @@ impl RenderOnce for Dialog {
                                         .id("surface")
                                         .test_support()
                                         .debug_selector(move || format!("dialog-{layer_ix}"))
-                                        .bg(cx.theme().tokens.background)
+                                        // Bisim: glass where the app set it.
+                                        .map(|this| {
+                                            crate::styled::surface_background(
+                                                this,
+                                                cx.theme().tokens.background,
+                                                cx,
+                                            )
+                                        })
                                         .border_1()
                                         .border_color(cx.theme().border)
                                         .rounded(cx.theme().radius_lg)

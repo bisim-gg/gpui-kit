@@ -187,10 +187,39 @@ impl<T: Styled + Sized> ThemeStyled for T {
         let theme = cx.theme();
         // No border: the edge is the ring inside `popover_shadow`, which is how
         // shadcn draws it and the only way the shadow can show through it.
-        self.bg(theme.popover)
+        // Bisim: glass where the app set it (`SurfaceGlass`).
+        surface_background(self, theme.popover, cx)
             .text_color(theme.popover_foreground)
             .shadow(popover_shadow(popover_ring(cx), 1.))
             .rounded(theme.radius)
+    }
+}
+
+/// Bisim: glass for the surfaces that float over an app's content: every
+/// popup (`popover_style`), dialogs, sheets, notifications and tooltips. An
+/// app on Bisim's GPUI fork sets it as a global; each of those surfaces then
+/// draws `glass` with `tint` over it in place of its theme colour. Unset,
+/// they are drawn as upstream draws them.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SurfaceGlass {
+    /// The material: what is behind the surface, blurred.
+    pub glass: gpui::Glass,
+    /// The colour painted over the material.
+    pub tint: Hsla,
+}
+
+impl gpui::Global for SurfaceGlass {}
+
+/// Bisim: `fallback` as `this`'s background, or the app's `SurfaceGlass`.
+pub(crate) fn surface_background<T: Styled>(
+    this: T,
+    fallback: impl Into<gpui::Fill>,
+    cx: &App,
+) -> T {
+    use gpui::GlassStyled as _;
+    match cx.try_global::<SurfaceGlass>() {
+        Some(surface) => this.glass(surface.glass).bg(surface.tint),
+        None => this.bg(fallback),
     }
 }
 

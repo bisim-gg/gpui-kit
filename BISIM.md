@@ -41,6 +41,7 @@ layer, the component layer and a clippy allowance.
 | C | `input: Mirror Left and Right by the caret's paragraph`, `input: Test arrow keys by the caret's paragraph` | no: could go upstream as it is |
 | D | `scrollbar: Take a default placement from the theme`, `message_scroller: Take a scrollbar placement, and the theme's by default`, `input: Allow the scrollbar snapshot its placement argument` | no: could go upstream as it is |
 | E | `input: Widen the tabs of a right-to-left row on screen, from its start` | yes |
+| F | `styled: Float popups, dialogs, sheets, notifications and tooltips in an app's glass` | yes |
 
 **A.** `crates/base/src/input/base/element.rs`, `layout_lines`. The textarea
 wraps a paragraph itself and shapes each visual row with `shape_line`. With
@@ -108,6 +109,18 @@ a piece of a paragraph by its own first strong character. Rows in text
 order keep upstream's code. A row of a Persian paragraph that starts with
 a Latin word is measured left to right but drawn right to left, so its
 tabs can come out a little narrower or wider than the wrapper measured.
+
+**F.** `crates/component/src/styled.rs` (`SurfaceGlass`,
+`surface_background`, `popover_style`), `dialog/dialog.rs`, `sheet.rs`,
+`notification.rs`, `tooltip.rs`. Bisim's desktop app is drawn in glass
+(the GPUI fork's `gpui::Glass`, a blur of what is painted behind an
+element): its popups, dialogs and toasts float over the content in it.
+GPUI Kit paints those surfaces in the theme's popover or background colour
+in five places, so an app could not reach them. `SurfaceGlass` is a global
+an app may set, with the material and the tint over it; each of the five
+places then draws those in place of its theme colour, and draws as
+upstream does while it is unset. `gpui::Glass` exists only in Bisim's
+fork, so this patch compiles only against it.
 
 ## Not patched
 

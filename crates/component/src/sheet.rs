@@ -192,7 +192,8 @@ impl RenderOnce for Sheet {
             .test_support()
             .absolute()
             .occlude()
-            .bg(cx.theme().tokens.background)
+            // Bisim: glass where the app set it.
+            .map(|this| crate::styled::surface_background(this, cx.theme().tokens.background, cx))
             .border_color(cx.theme().border)
             .shadow_xl()
             .refine_style(&self.style)

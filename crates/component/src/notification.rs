@@ -429,7 +429,8 @@ impl Render for Notification {
             .w_full()
             .border_1()
             .border_color(cx.theme().border)
-            .bg(cx.theme().tokens.popover)
+            // Bisim: glass where the app set it.
+            .map(|this| crate::styled::surface_background(this, cx.theme().tokens.popover, cx))
             .rounded(cx.theme().radius_lg)
             .shadow(toast_shadow(1.))
             .py_3p5()

@@ -119,7 +119,8 @@ impl Render for Tooltip {
                 .m_3()
                 .bg(cx.theme().tokens.popover)
                 .text_color(cx.theme().popover_foreground)
-                .bg(cx.theme().tokens.popover)
+                // Bisim: glass where the app set it.
+                .map(|this| crate::styled::surface_background(this, cx.theme().tokens.popover, cx))
                 .border_1()
                 .border_color(cx.theme().border)
                 .shadow_md()
