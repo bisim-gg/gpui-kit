@@ -233,6 +233,8 @@ pub(super) struct EditorScrollbarSnapshot {
 }
 
 impl EditorScrollbarSnapshot {
+    // Bisim: one argument more, the placement resolved against the theme.
+    #[allow(clippy::too_many_arguments)]
     fn new<M: InputModeKind>(
         input_bounds: Bounds<Pixels>,
         last_layout: &LastLayout,
