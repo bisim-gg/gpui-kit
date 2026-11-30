@@ -1892,7 +1892,8 @@ impl<M: InputModeKind> InputBaseState<M> {
     ) {
         self.undo_manager.break_transaction_coalescing();
         self.select_all_cursors_to(
-            |s, sel| s.start_of_line_at(sel.cursor_offset(), s.line_end_affinity_for(sel)),
+            // Bisim: Home's target, the wrapped row's start in a textarea.
+            |s, sel| s.home_target(sel.cursor_offset(), s.line_end_affinity_for(sel)),
             cx,
         );
     }
@@ -1907,7 +1908,8 @@ impl<M: InputModeKind> InputBaseState<M> {
         self.select_all_cursors_to_with_affinity(
             |s, sel| {
                 (
-                    s.end_of_line_at(sel.cursor_offset(), s.line_end_affinity_for(sel)),
+                    // Bisim: End's target, the wrapped row's end in a textarea.
+                    s.end_target(sel.cursor_offset(), s.line_end_affinity_for(sel)),
                     true,
                 )
             },
@@ -2019,31 +2021,50 @@ impl<M: InputModeKind> InputBaseState<M> {
                 }
             }
         }
-        // Bisim: a textarea's Home goes to the start of the row the caret is
-        // drawn on, and stays there, as in Chromium (`row_of`).
-        if let Some(range) = self.row_of(offset, line_end_affinity) {
-            return logical_start + range.start;
-        }
 
         logical_start
     }
 
-    /// Bisim: the byte range, within its line, of the wrapped row the caret
-    /// at `offset` is drawn on, in a soft-wrapped textarea (not a code
-    /// editor, whose Home and End go on to the line's ends).
-    fn row_of(&self, offset: usize, line_end_affinity: bool) -> Option<Range<usize>> {
-        if !self.soft_wrap || self.is_code_editor() {
+    /// Bisim: where Home takes the caret at `offset`. In a soft-wrapped
+    /// textarea that is the start of the wrapped row it is drawn on, and
+    /// pressing it again stays there, as in Chromium; elsewhere it is
+    /// [`Self::start_of_line_at`]. Deleting to a line's start and indenting
+    /// keep reading that.
+    pub(super) fn home_target(&self, offset: usize, line_end_affinity: bool) -> usize {
+        match self.row_of(offset, line_end_affinity) {
+            Some((line_start, row)) => line_start + row.start,
+            None => self.start_of_line_at(offset, line_end_affinity),
+        }
+    }
+
+    /// Bisim: where End takes the caret at `offset`, as [`Self::home_target`]:
+    /// the end of the wrapped row it is drawn on in a soft-wrapped textarea.
+    pub(super) fn end_target(&self, offset: usize, line_end_affinity: bool) -> usize {
+        match self.row_of(offset, line_end_affinity) {
+            Some((line_start, row)) => line_start + row.end,
+            None => self.end_of_line_at(offset, line_end_affinity),
+        }
+    }
+
+    /// Bisim: the start of the line `offset` is in, and the byte range within
+    /// it of the wrapped row the caret at `offset` is drawn on, in a
+    /// soft-wrapped textarea (not a code editor, whose Home and End go on to
+    /// the line's ends on a second press, nor a single-line input).
+    fn row_of(&self, offset: usize, line_end_affinity: bool) -> Option<(usize, Range<usize>)> {
+        if self.is_single_line() || !self.soft_wrap || self.is_code_editor() {
             return None;
         }
         let row = self.text.offset_to_point(offset).row;
         let wrap_point = self
             .display_map
             .offset_to_wrap_display_point_with_affinity(offset, line_end_affinity);
-        self.display_map
+        let range = self
+            .display_map
             .line(row)?
             .wrapped_lines
             .get(wrap_point.local_row)
-            .cloned()
+            .cloned()?;
+        Some((self.text.line_start_offset(row), range))
     }
 
     /// Get end of line byte offset for the given `offset`.
@@ -2074,11 +2095,6 @@ impl<M: InputModeKind> InputBaseState<M> {
                     return visual_end;
                 }
             }
-        }
-        // Bisim: a textarea's End goes to the end of the row the caret is
-        // drawn on, and stays there, as in Chromium (`row_of`).
-        if let Some(range) = self.row_of(offset, line_end_affinity) {
-            return logical_start + range.end;
         }
 
         logical_end
