@@ -1321,9 +1321,24 @@ impl<M: InputModeKind, R: EditorLineNumberRenderer> TextElement<M, R> {
         bounds: &Bounds<Pixels>,
     ) -> Option<Path> {
         let corners = Self::layout_range_corners(&range, last_layout)?;
-        let points = frame_outline_points(&corners);
         let origin = bounds.origin + point(last_layout.line_number_width, px(0.));
         let mut builder = gpui::PathBuilder::fill();
+        // Bisim: a row in pieces, where it mixes directions, gets a
+        // rectangle for each piece; one outline cannot follow them.
+        if corners
+            .windows(2)
+            .any(|pair| pair[0].top_left.y == pair[1].top_left.y)
+        {
+            for corners in &corners {
+                builder.move_to(origin + corners.top_left);
+                builder.line_to(origin + corners.top_right);
+                builder.line_to(origin + corners.bottom_right);
+                builder.line_to(origin + corners.bottom_left);
+                builder.close();
+            }
+            return builder.build().ok();
+        }
+        let points = frame_outline_points(&corners);
         builder.move_to(origin + *points.first()?);
         for point in points.iter().skip(1) {
             builder.line_to(origin + *point);
@@ -1364,19 +1379,26 @@ impl<M: InputModeKind, R: EditorLineNumberRenderer> TextElement<M, R> {
                 let newline = is_last && range.start <= end && range.end > end;
                 if start_ix < end_ix || newline {
                     let row_x = line.row_x(row, last_layout.content_width);
-                    let left = row_x + shaped.x_for_index(start_ix.min(end) - offset);
-                    let right = row_x
-                        + if newline {
-                            shaped.width + last_layout.space_width
-                        } else {
-                            shaped.x_for_index(end_ix - offset)
-                        };
-                    corners.push(Corners {
-                        top_left: point(left, y),
-                        top_right: point(right, y),
-                        bottom_left: point(left, y + last_layout.line_height),
-                        bottom_right: point(right, y + last_layout.line_height),
-                    });
+                    // Bisim: where the row mixes directions, the range can
+                    // lie in pieces apart: a rectangle for each.
+                    let mut spans =
+                        shaped.x_ranges_for_range(start_ix.min(end) - offset..end_ix - offset);
+                    if newline {
+                        let cell = shaped.width..shaped.width + last_layout.space_width;
+                        match spans.iter_mut().find(|span| span.end == cell.start) {
+                            Some(span) => span.end = cell.end,
+                            None => spans.push(cell),
+                        }
+                    }
+                    for span in spans {
+                        let (left, right) = (row_x + span.start, row_x + span.end);
+                        corners.push(Corners {
+                            top_left: point(left, y),
+                            top_right: point(right, y),
+                            bottom_left: point(left, y + last_layout.line_height),
+                            bottom_right: point(right, y + last_layout.line_height),
+                        });
+                    }
                 }
                 offset = end;
                 row_offset += 1;
@@ -1430,6 +1452,9 @@ impl<M: InputModeKind, R: EditorLineNumberRenderer> TextElement<M, R> {
                         continue;
                     };
                     let origin = bounds.origin + point(last_layout.line_number_width, px(0.));
+                    // Bisim: a frame keeps one rectangle per row, around
+                    // the pieces of a row that mixes directions.
+                    let corners = row_hulls(corners);
                     let corners = pad_frame_corners(&corners, px(1.));
                     let points = frame_outline_points(&corners)
                         .into_iter()
@@ -3274,6 +3299,25 @@ fn frame_outline_points(corners: &[Corners<Point<Pixels>>]) -> Vec<Point<Pixels>
         points.push(points[0]);
     }
     points
+}
+
+// Bisim: the rectangles of each row merged into the one around them.
+fn row_hulls(corners: Vec<Corners<Point<Pixels>>>) -> Vec<Corners<Point<Pixels>>> {
+    let mut hulls: Vec<Corners<Point<Pixels>>> = Vec::with_capacity(corners.len());
+    for corners in corners {
+        match hulls.last_mut() {
+            Some(hull) if hull.top_left.y == corners.top_left.y => {
+                let left = hull.top_left.x.min(corners.top_left.x);
+                let right = hull.top_right.x.max(corners.top_right.x);
+                hull.top_left.x = left;
+                hull.bottom_left.x = left;
+                hull.top_right.x = right;
+                hull.bottom_right.x = right;
+            }
+            _ => hulls.push(corners),
+        }
+    }
+    hulls
 }
 
 fn pad_frame_corners(

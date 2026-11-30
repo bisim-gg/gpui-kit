@@ -92,6 +92,21 @@ impl InputLine {
             }
         }
     }
+    /// The x ranges `range` covers in this row, left to right: more than one
+    /// where the row mixes directions.
+    // Bisim: needs Bisim's GPUI fork (`ShapedLine::x_ranges_for_range`).
+    pub(crate) fn x_ranges_for_range(
+        &self,
+        range: Range<usize>,
+    ) -> smallvec::SmallVec<[Range<Pixels>; 2]> {
+        match &self.content {
+            Content::Text(line) => line.x_ranges_for_range(range),
+            Content::Inline(_) => {
+                let (start, end) = (self.x_for_index(range.start), self.x_for_index(range.end));
+                smallvec::smallvec![start.min(end)..start.max(end)]
+            }
+        }
+    }
     pub(crate) fn index_for_x(&self, x: Pixels) -> Option<usize> {
         match &self.content {
             Content::Text(line) => line.index_for_x(x),
