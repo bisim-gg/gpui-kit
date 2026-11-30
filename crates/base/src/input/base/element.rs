@@ -1387,9 +1387,21 @@ impl<M: InputModeKind, R: EditorLineNumberRenderer> TextElement<M, R> {
                     let mut spans =
                         shaped.x_ranges_for_range(start_ix.min(end) - offset..end_ix - offset);
                     if newline {
-                        let cell = shaped.width..shaped.width + last_layout.space_width;
-                        match spans.iter_mut().find(|span| span.end == cell.start) {
-                            Some(span) => span.end = cell.end,
+                        // Bisim: a right-to-left paragraph ends on the left,
+                        // where its selected newline's cell goes.
+                        let cell = if line.align == TextAlign::Right {
+                            -last_layout.space_width..px(0.)
+                        } else {
+                            shaped.width..shaped.width + last_layout.space_width
+                        };
+                        match spans
+                            .iter_mut()
+                            .find(|span| span.end == cell.start || span.start == cell.end)
+                        {
+                            Some(span) => {
+                                span.start = span.start.min(cell.start);
+                                span.end = span.end.max(cell.end);
+                            }
                             None => spans.push(cell),
                         }
                     }
