@@ -241,6 +241,7 @@ impl EditorScrollbarSnapshot {
         cursor_scroll_offset: Point<Pixels>,
         scroll_y_f64: f64,
         state: &InputBaseState<M>,
+        placement: ScrollbarPlacement,
     ) -> Self {
         Self {
             layout: EditorScrollbarLayout::new(
@@ -248,7 +249,7 @@ impl EditorScrollbarSnapshot {
                 last_layout.line_number_width,
                 scroll_size,
                 state.editor_paddings,
-                state.scrollbar_placement,
+                placement,
             ),
             cursor_scroll_offset,
             scroll_height_f64,
@@ -257,7 +258,7 @@ impl EditorScrollbarSnapshot {
             line_height: last_layout.line_height,
             padding_top: state.editor_paddings.top,
             wrap_width: last_layout.wrap_width,
-            placement: state.scrollbar_placement,
+            placement,
         }
     }
     fn with_gutter_gap(mut self, gap: Pixels) -> Self {
@@ -3971,6 +3972,10 @@ impl<M: InputModeKind, R: EditorLineNumberRenderer> Element for TextElement<M, R
                 cursor_scroll_offset,
                 final_scroll_y_f64,
                 state,
+                // Bisim: the theme's placement unless one was set.
+                state
+                    .scrollbar_placement
+                    .unwrap_or(crate::Theme::global(cx).scrollbar.placement()),
             )
             .with_gutter_gap(gutter_gap),
         ));

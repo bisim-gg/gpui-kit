@@ -552,7 +552,8 @@ pub struct InputBaseState<M: InputModeKind> {
     pub(super) editor_scrollbar_snapshot: Cell<Option<EditorScrollbarSnapshot>>,
     /// Overview ruler marks in display rows, kept between frames.
     pub(super) overview_ruler_rows: std::cell::RefCell<OverviewRulerRows>,
-    pub(super) scrollbar_placement: ScrollbarPlacement,
+    // Bisim: `None` takes the theme's (`ScrollbarTheme::placement`).
+    pub(super) scrollbar_placement: Option<ScrollbarPlacement>,
     /// The widest measured unwrapped line width and what it was measured for.
     pub(super) longest_line_width: Cell<Option<(LongestLineKey, Pixels)>>,
     pub(super) editor_paddings: Edges<Pixels>,
@@ -1059,7 +1060,7 @@ impl<M: InputModeKind> InputBaseState<M> {
             scroll_height_f64: 0.0,
             editor_scrollbar_snapshot: Cell::new(None),
             overview_ruler_rows: Default::default(),
-            scrollbar_placement: ScrollbarPlacement::default(),
+            scrollbar_placement: None,
             longest_line_width: Cell::new(None),
             editor_paddings: Edges::default(),
             deferred_scroll_offset: None,
@@ -13754,7 +13755,7 @@ impl<M: crate::input::MultiLineMode> InputBaseState<M> {
     /// the line numbers. At the top, the horizontal scrollbar overlays the
     /// first line, as at the bottom it overlays the last.
     pub fn scrollbar_placement(mut self, placement: ScrollbarPlacement) -> Self {
-        self.scrollbar_placement = placement;
+        self.scrollbar_placement = Some(placement);
         self
     }
 
@@ -13764,7 +13765,7 @@ impl<M: crate::input::MultiLineMode> InputBaseState<M> {
         placement: ScrollbarPlacement,
         cx: &mut Context<Self>,
     ) {
-        self.scrollbar_placement = placement;
+        self.scrollbar_placement = Some(placement);
         cx.notify();
     }
 

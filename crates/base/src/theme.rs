@@ -3,8 +3,8 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    PlotMotion, ScrollbarMode, ScrollbarMotion, ScrollbarStyles, SemanticThemeTokens,
-    input::CursorBlink,
+    PlotMotion, ScrollbarMode, ScrollbarMotion, ScrollbarPlacement, ScrollbarStyles,
+    SemanticThemeTokens, input::CursorBlink,
 };
 
 /// Application-wide defaults for Base behavior modules.
@@ -66,6 +66,8 @@ pub struct ScrollbarTheme {
     mode: ScrollbarMode,
     motion: ScrollbarMotion,
     styles: ScrollbarStyles,
+    // Bisim: where a scrollbar sits unless it is placed itself.
+    placement: ScrollbarPlacement,
 }
 
 impl ScrollbarTheme {
@@ -86,6 +88,19 @@ impl ScrollbarTheme {
     pub fn with_styles(mut self, styles: ScrollbarStyles) -> Self {
         self.styles = styles;
         self
+    }
+
+    // Bisim: a default placement, as `mode` has a default.
+    /// Where a scrollbar sits unless it is placed itself: on the left for an
+    /// interface that reads right to left, as a browser puts it for
+    /// `dir="rtl"`.
+    pub fn with_placement(mut self, placement: ScrollbarPlacement) -> Self {
+        self.placement = placement;
+        self
+    }
+
+    pub fn placement(&self) -> ScrollbarPlacement {
+        self.placement
     }
 
     pub fn mode(&self) -> ScrollbarMode {

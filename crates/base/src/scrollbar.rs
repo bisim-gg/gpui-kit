@@ -855,7 +855,8 @@ impl ScrollbarAxis {
 pub struct Scrollbar {
     pub(crate) id: ElementId,
     axis: ScrollbarAxis,
-    placement: ScrollbarPlacement,
+    // Bisim: `None` takes the theme's (`ScrollbarTheme::placement`).
+    placement: Option<ScrollbarPlacement>,
     mode: Option<ScrollbarMode>,
     scroll_handle: Rc<dyn ScrollbarHandle>,
     scroll_size: Option<Size<Pixels>>,
@@ -881,7 +882,7 @@ impl Scrollbar {
         Self {
             id: ElementId::CodeLocation(*caller),
             axis: ScrollbarAxis::Both,
-            placement: ScrollbarPlacement::default(),
+            placement: None,
             mode: None,
             scroll_handle: Rc::new(scroll_handle.clone()),
             max_fps: 120,
@@ -976,7 +977,7 @@ impl Scrollbar {
     /// When both scrollbars are shown, the horizontal track ends before the
     /// vertical one, on the vertical scrollbar's side.
     pub fn placement(mut self, placement: ScrollbarPlacement) -> Self {
-        self.placement = placement;
+        self.placement = Some(placement);
         self
     }
 
@@ -1357,6 +1358,8 @@ impl Element for Scrollbar {
         let now = Instant::now();
         let base_theme = cx.theme();
         let mode = self.mode.unwrap_or(base_theme.scrollbar.mode());
+        // Bisim: the theme's placement unless one was set.
+        let placement = self.placement.unwrap_or(base_theme.scrollbar.placement());
         let motion = base_theme.scrollbar.motion();
         // Always-visible scrollbars skip visibility motion but still animate
         // their activity width. Reduced motion snaps every channel.
@@ -1469,7 +1472,7 @@ impl Element for Scrollbar {
 
             let bounds = Bounds {
                 origin: if is_vertical {
-                    if self.placement.is_left() {
+                    if placement.is_left() {
                         hitbox.origin
                     } else {
                         point(
@@ -1477,7 +1480,7 @@ impl Element for Scrollbar {
                             hitbox.origin.y,
                         )
                     }
-                } else if self.placement.is_top() {
+                } else if placement.is_top() {
                     hitbox.origin
                 } else {
                     point(
@@ -1548,7 +1551,7 @@ impl Element for Scrollbar {
             } else {
                 bounds.origin.x
             };
-            let track_origin = if !is_vertical && self.placement.is_left() {
+            let track_origin = if !is_vertical && placement.is_left() {
                 origin + margin
             } else {
                 origin
@@ -1576,7 +1579,7 @@ impl Element for Scrollbar {
 
             let thumb_length = geometry.length;
             let (thumb_anchor, thumb_origin) = if is_vertical {
-                if self.placement.is_left() {
+                if placement.is_left() {
                     (Anchor::TopLeft, bounds.origin + point(inset, thumb_start))
                 } else {
                     (
@@ -1584,7 +1587,7 @@ impl Element for Scrollbar {
                         bounds.top_right() + point(-inset, thumb_start),
                     )
                 }
-            } else if self.placement.is_top() {
+            } else if placement.is_top() {
                 (Anchor::TopLeft, bounds.origin + point(thumb_start, inset))
             } else {
                 (
@@ -1651,6 +1654,8 @@ impl Element for Scrollbar {
         let scrollbar_state = &prepaint.scrollbar_state;
         let theme = cx.theme();
         let mode = self.mode.unwrap_or(theme.scrollbar.mode());
+        // Bisim: the theme's placement unless one was set.
+        let placement = self.placement.unwrap_or(theme.scrollbar.placement());
         let view_id = window.current_view();
         let hitbox_bounds = prepaint.hitbox.bounds;
         let is_hover_to_show = mode.is_hover();
@@ -1675,7 +1680,7 @@ impl Element for Scrollbar {
                     let is_visible = state.visibility_requested || visibility_opacity > 0.0;
                     let translation = visibility_translation(
                         axis,
-                        self.placement,
+                        placement,
                         state.track_width,
                         state.visibility_position,
                     );
