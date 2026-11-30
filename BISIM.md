@@ -28,14 +28,14 @@ them all.
 
 ## The patches
 
-One commit each, plus a test and a follow-up: C's arrow keys test is its
-own commit, and D is the Base layer, the component layer and a clippy
-allowance.
+One commit each, plus tests and follow-ups: B's selected newline on the
+left of a right-to-left paragraph, C's arrow keys test, and D in the Base
+layer, the component layer and a clippy allowance.
 
 | | Commit | Needs Bisim's GPUI fork |
 |---|---|---|
 | A | `input: Shape every row of a wrapped paragraph with its base direction` | yes |
-| B | `input: Paint a selection in pieces where a row mixes directions` | yes |
+| B | `input: Paint a selection in pieces where a row mixes directions`, `input: Put a selected newline on a right-to-left paragraph's left` | yes |
 | C | `input: Mirror Left and Right by the caret's paragraph`, `input: Test arrow keys by the caret's paragraph` | no: could go upstream as it is |
 | D | `scrollbar: Take a default placement from the theme`, `message_scroller: Take a scrollbar placement, and the theme's by default`, `input: Allow the scrollbar snapshot its placement argument` | no: could go upstream as it is |
 
@@ -57,7 +57,9 @@ lie apart ("Dis" of "Discord" in a Persian row is on the word's left, its
 "cord" between it and the Persian text), and other characters were
 highlighted. Each row now gets a rectangle for each piece, from the fork's
 `ShapedLine::x_ranges_for_range`; rows in one piece keep upstream's outline,
-and a frame decoration keeps one rectangle per row around the pieces.
+and a frame decoration keeps one rectangle per row around the pieces. A
+selected newline's one-space cell goes on the left of a right-to-left
+paragraph, where it ends, instead of past the row's right edge.
 
 **C.** `crates/base/src/input/base/movement.rs`, `arrows_mirrored`. Left and
 Right were mirrored by `LayoutDirection::global` alone: with it left to
@@ -66,7 +68,10 @@ left, an English paragraph's arrows were reversed. Now the paragraph the
 caret is in decides, by its first strong character, as `start_align` aligns
 it; a paragraph with no strong character follows the layout direction as
 before. Code editors stay unmirrored. The arrow keys test follows the new
-rule.
+rule. This is GPUI Kit's own model, mirroring the logical move: inside a
+Latin word in a Persian paragraph, Right moves the caret one character
+back, which is to the left on screen. Moving visually, as a browser does,
+would need the fork's caret stops and is not done.
 
 **D.** `crates/base/src/theme.rs`, `scrollbar.rs`, `input/base/state.rs` and
 `element.rs`; `crates/component/src/theme/mod.rs`, `message_scroller.rs`.
@@ -192,5 +197,8 @@ of these 557 tests (folding, the active line, gutter typography, the left
 scrollbar's overview ruler, an inline token hover, a cached parent, two
 scroll bounce tests and a scrollbar drag); with the patches the same nine
 fail and nothing else. Whether they also fail against crates.io GPUI on
-Windows was not checked. `cargo clippy -p gpui-base -p gpui-component` with
-the `gpui-fast` features and the same patches is clean.
+Windows was not checked. `gpui-component`'s `theme`, `scroll` and
+`message_scroller` tests pass (126). `cargo clippy -p gpui-base -p
+gpui-component` with the `gpui-fast` features and the same patches is
+clean. Neither GPUI Kit's default configuration nor C and D alone against
+crates.io GPUI was compiled, and D has no test of its own.
