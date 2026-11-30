@@ -8,6 +8,7 @@ use gpui::{
 };
 use gpui_base::motion::{Transition, transition};
 
+use crate::scroll::{Scrollbar, ScrollbarPlacement};
 use crate::{ActiveTheme as _, Disableable as _, IconName, StyledExt as _, button::Button};
 use crate::{button::ButtonVariants as _, scroll::ScrollableElement as _};
 
@@ -207,6 +208,8 @@ pub struct MessageScroller {
     jump_button_transition: Duration,
     bottom_fade: Option<Hsla>,
     scrollbar: bool,
+    // Bisim: `None` takes the theme's (`ScrollbarTheme::placement`).
+    scrollbar_placement: Option<ScrollbarPlacement>,
     jump_button: bool,
     jump_button_label: SharedString,
 }
@@ -237,6 +240,7 @@ impl MessageScroller {
             jump_button_transition: JUMP_BUTTON_TRANSITION,
             bottom_fade: None,
             scrollbar: true,
+            scrollbar_placement: None,
             jump_button: true,
             jump_button_label: "Jump to latest".into(),
         }
@@ -245,6 +249,15 @@ impl MessageScroller {
     /// Enable or disable the virtual-list scrollbar.
     pub fn scrollbar(mut self, scrollbar: bool) -> Self {
         self.scrollbar = scrollbar;
+        self
+    }
+
+    // Bisim: a placement for this scroller's scrollbar.
+    /// Place the scrollbar, the theme's placement by default: on the left
+    /// (`ScrollbarPlacement::BottomLeft`) for a transcript that reads right to
+    /// left, as a browser puts it for `dir="rtl"`.
+    pub fn scrollbar_placement(mut self, placement: ScrollbarPlacement) -> Self {
+        self.scrollbar_placement = Some(placement);
         self
     }
 
@@ -451,7 +464,18 @@ impl RenderOnce for MessageScroller {
                     )
                 },
             )
-            .when(self.scrollbar, |this| this.vertical_scrollbar(&list_state))
+            // Bisim: a scrollbar placed by the caller, else the theme's.
+            .when(self.scrollbar, |this| match self.scrollbar_placement {
+                Some(placement) => this.child(
+                    div().absolute().inset_0().child(
+                        Scrollbar::vertical(&list_state)
+                            .id((root_id.clone(), "scrollbar"))
+                            .placement(placement)
+                            .viewport_from_layout(),
+                    ),
+                ),
+                None => this.vertical_scrollbar(&list_state),
+            })
             .refine_style(&self.content_style);
 
         div()

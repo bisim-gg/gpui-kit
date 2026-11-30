@@ -216,6 +216,12 @@ pub struct Theme {
     /// Show the scrollbar mode, default: Scrolling
     #[serde(alias = "scrollbar_show")]
     pub scrollbar_mode: ScrollbarMode,
+    // Bisim: carried to the Base theme, which `sync_base` rebuilds.
+    /// Where scrollbars sit unless placed themselves, default bottom right:
+    /// `ScrollbarPlacement::BottomLeft` for an interface that reads right to
+    /// left, as a browser puts them for `dir="rtl"`.
+    #[serde(skip)]
+    pub scrollbar_placement: crate::scroll::ScrollbarPlacement,
     /// The notification setting.
     #[serde(skip)]
     pub notification: NotificationSettings,
@@ -429,6 +435,8 @@ impl Theme {
         theme.tokens = self.semantic_tokens();
         theme.scrollbar = gpui_base::ScrollbarTheme::new()
             .with_mode(self.scrollbar_mode)
+            // Bisim: the placement, as the mode.
+            .with_placement(self.scrollbar_placement)
             .with_motion(scrollbar_motion(self.scrollbar_mode))
             .with_styles(
                 gpui_base::ScrollbarStyles::default()
@@ -803,6 +811,7 @@ impl From<&ThemeColor> for Theme {
             shadow: true,
             focus_ring: true,
             scrollbar_mode: ScrollbarMode::default(),
+            scrollbar_placement: crate::scroll::ScrollbarPlacement::default(),
             notification: NotificationSettings::default(),
             list: ListSettings::default(),
             colors: *colors,
