@@ -23,7 +23,10 @@ is. What does not, because GPUI Kit decides it itself, is patched here:
 - Left and Right followed the application's direction, not the paragraph's;
 - a scrollbar sat on the right whatever the interface's direction;
 - tabs were widened as if a row ran left to right, so a Persian row with a
-  tab drew its words over each other.
+  tab drew its words over each other;
+- an arrow key put the caret on the paragraph's side of a selection, and
+  Home and End went to the ends of a wrapped paragraph, where Bisim's web
+  composer (Chromium) does otherwise.
 
 Every change carries a `Bisim:` comment, so `git grep -n "Bisim:"` lists
 them all.
@@ -42,6 +45,7 @@ layer, the component layer and a clippy allowance.
 | D | `scrollbar: Take a default placement from the theme`, `message_scroller: Take a scrollbar placement, and the theme's by default`, `input: Allow the scrollbar snapshot its placement argument` | no: could go upstream as it is |
 | E | `input: Widen the tabs of a right-to-left row on screen, from its start` | yes |
 | F | `styled: Float popups, dialogs, sheets, notifications and tooltips in an app's glass` | yes |
+| G | `input: Arrow keys, Home and End as Chromium moves them in Bisim's composer` | no: could go upstream as it is |
 
 **A.** `crates/base/src/input/base/element.rs`, `layout_lines`. The textarea
 wraps a paragraph itself and shapes each visual row with `shape_line`. With
@@ -72,10 +76,11 @@ left, an English paragraph's arrows were reversed. Now the paragraph the
 caret is in decides, by its first strong character, as `start_align` aligns
 it; a paragraph with no strong character follows the layout direction as
 before. Code editors stay unmirrored. The arrow keys test follows the new
-rule. This is GPUI Kit's own model, mirroring the logical move: inside a
-Latin word in a Persian paragraph, Right moves the caret one character
-back, which is to the left on screen. Moving visually, as a browser does,
-would need the fork's caret stops and is not done.
+rule. This mirrors the logical move: inside a Latin word in a Persian
+paragraph, Right moves the caret one character back, which is to the left
+on screen. Chromium, and so Bisim's web composer, does exactly the same:
+it moves the caret in the order of the text too, not visually (G has how
+that was measured), so C stays as it is.
 
 **D.** `crates/base/src/theme.rs`, `scrollbar.rs`, `input/base/state.rs` and
 `element.rs`; `crates/component/src/theme/mod.rs`, `message_scroller.rs`.
@@ -121,6 +126,66 @@ an app may set, with the material and the tint over it; each of the five
 places then draws those in place of its theme colour, and draws as
 upstream does while it is unset. `gpui::Glass` exists only in Bisim's
 fork, so this patch compiles only against it.
+
+**G.** `crates/base/src/input/base/movement.rs` (`left`, `right`,
+`collapsed_by_arrow` and the two functions it reads directions with),
+`state.rs` (`start_of_line_at`, `end_of_line_at`, `row_of`). Arrow keys as
+Bisim's web composer has them. The composer is a contenteditable with
+`unicode-bidi: plaintext` in a page whose `dir` is the interface's; its key
+handler leaves Left, Right, Home and End to the browser. What the browser
+does was measured with real key events over the DevTools protocol in
+headless Chrome 158 and in Electron 43 (Chromium 150, the web app's desktop
+shell), each started for it with a profile of its own, in a `dir="auto"`
+textarea and in that contenteditable in a Persian and an English page,
+with ten mixed Persian and Latin texts, from every offset: both gave the
+same answer in every one of 530 series. What it found:
+
+- Left and Right with nothing selected move one character (a grapheme) in
+  the order of the text, Left forward in a right-to-left paragraph: inside
+  a Latin word of a Persian paragraph Left moves the caret right on screen,
+  in the browser too. The paragraph is the line the caret is on, read by
+  its first strong character; one with none (digits, an empty line) reads
+  left to right. Between a Persian and an English line the caret goes back
+  and forth (from the end of the Persian line Left goes down, from the
+  start of the English one up). That is patch C's rule already, so nothing
+  changes there; word moves are mirrored the same way.
+- Left and Right with a selection put the caret on one of its ends:
+  its start for Left if the selection reads left to right, else its end,
+  and the other end for Right. A selection reads as both of its ends do,
+  or, where they differ, as the element does (the first strong character
+  of the whole text, in a `dir="auto"` textarea). An end reads as the
+  character after it in a right-to-left paragraph and as the one before it
+  in a left-to-right one, the paragraph itself at its edge. So "isi" of
+  "Bisim" in a Persian line collapses to its left end on Left, as on
+  screen. This rule gives Chromium's answer for every selection of up to
+  six characters in every text measured but those ending inside a ZWNJ's
+  cluster, which GPUI Kit cannot select, and one wrapped English row in
+  the Persian page; GPUI Kit put the caret on the paragraph's side. G
+  does it as Chromium does.
+- Home and End go to the start and the end of the wrapped row the caret is
+  on, and stay there when pressed again; with Shift they select to there.
+  GPUI Kit's textarea went to the ends of the whole paragraph. G does it
+  for a soft-wrapped textarea; a code editor still goes on to the line's
+  ends on a second press, as before. Left as it is: Chromium's End stops
+  before the last space of a row when that space ends a Latin run inside a
+  Persian paragraph, in the middle of the row on screen.
+- Not copied, on purpose: Chromium extends a selection with Shift+Left and
+  Shift+Right by the element's direction, not the line's (the page's `dir`
+  in the composer, the whole text's first strong character in a textarea),
+  so in a line of the other direction Shift+Left selects the opposite way
+  to where Left moves. GPUI Kit keeps Shift with the plain arrows, by the
+  line (patch C). That is Chromium's answer wherever the line reads as the
+  element does, which is every message of one paragraph in a textarea.
+- Not changed: on Windows, Chromium's Ctrl+Right goes to the start of the
+  next word, GPUI Kit's (like VS Code's) to the end of the word.
+- Up and Down go by the caret's x in both.
+
+Tests: `test_arrows_collapse_a_selection_as_chromium_does` (Chromium's
+answer for every selection of up to six characters of seven texts, Left
+and Right), `test_arrows_walk_as_chromium_does` (a key held from an end,
+across a Latin word and across a Persian and an English line) and
+`test_home_and_end_go_to_the_ends_of_a_wrapped_row`. G needs nothing from
+Bisim's GPUI fork.
 
 ## Not patched
 
@@ -234,3 +299,7 @@ these patches' nor Bisim's GPUI fork's. `gpui-component`'s `theme`, `scroll` and
 gpui-component` with the `gpui-fast` features and the same patches is
 clean. Neither GPUI Kit's default configuration nor C and D alone against
 crates.io GPUI was compiled, and D has no test of its own.
+
+With G, run on 2026-12-01 against the fork's `text` branch
+(`F=../gpui-fast-text/compat`): 560 tests, the same nine fail and nothing
+else.
