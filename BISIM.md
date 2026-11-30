@@ -21,7 +21,9 @@ is. What does not, because GPUI Kit decides it itself, is patched here:
 - a selection was one rectangle per row, wrong where a row mixes
   directions;
 - Left and Right followed the application's direction, not the paragraph's;
-- a scrollbar sat on the right whatever the interface's direction.
+- a scrollbar sat on the right whatever the interface's direction;
+- tabs were widened as if a row ran left to right, so a Persian row with a
+  tab drew its words over each other.
 
 Every change carries a `Bisim:` comment, so `git grep -n "Bisim:"` lists
 them all.
@@ -38,6 +40,7 @@ layer, the component layer and a clippy allowance.
 | B | `input: Paint a selection in pieces where a row mixes directions`, `input: Put a selected newline on a right-to-left paragraph's left` | yes |
 | C | `input: Mirror Left and Right by the caret's paragraph`, `input: Test arrow keys by the caret's paragraph` | no: could go upstream as it is |
 | D | `scrollbar: Take a default placement from the theme`, `message_scroller: Take a scrollbar placement, and the theme's by default`, `input: Allow the scrollbar snapshot its placement argument` | no: could go upstream as it is |
+| E | `input: Widen the tabs of a right-to-left row on screen, from its start` | yes |
 
 **A.** `crates/base/src/input/base/element.rs`, `layout_lines`. The textarea
 wraps a paragraph itself and shapes each visual row with `shape_line`. With
@@ -90,6 +93,21 @@ gpui_kit::component::Theme::update(cx, |theme| {
     theme.scrollbar_placement = gpui_kit::component::scroll::ScrollbarPlacement::BottomLeft;
 });
 ```
+
+**E.** `crates/base/src/input/base/tab_stops.rs`, `expand_tabs` and
+`expanded_width`. Tabs were widened by moving every glyph after a tab in
+the text to the right. In a row of right-to-left text those glyphs are on
+the tab's left, so they moved over the text before it, and a Persian
+textarea row with a tab drew its words on top of each other or out of
+sight; the wrapper measured rows the same way, and wrapped them wrong. A
+row whose glyphs are not in text order (the fork put them in visual order)
+now widens its tabs on screen, each to the next stop counted from the
+row's start edge, the right for a right-to-left paragraph
+(`ShapedLine::paragraph_direction`, the fork's), and the wrapper measures
+a piece of a paragraph by its own first strong character. Rows in text
+order keep upstream's code. A row of a Persian paragraph that starts with
+a Latin word is measured left to right but drawn right to left, so its
+tabs can come out a little narrower or wider than the wrapper measured.
 
 ## Not patched
 
