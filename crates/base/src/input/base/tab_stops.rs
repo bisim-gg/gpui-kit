@@ -26,15 +26,144 @@ pub(crate) fn tab_stop_width(
 /// Stops are counted from the start of `line`, so a soft-wrapped row starts
 /// its own stops, the same way the wrapper measures it.
 pub(crate) fn expand_tabs(line: &mut ShapedLine, stop: Pixels) {
-    if let Some(layout) = expanded_layout(line, &line.text, stop) {
+    // Bisim: a row Bisim's GPUI fork put in visual order (right-to-left
+    // text) widens its tabs in that order, from the edge it starts on.
+    let expanded = if line.text.contains('\t') && !in_text_order(line) {
+        let rtl = line.paragraph_direction() == Some(gpui::LayoutDirection::Rtl);
+        expanded_visual_layout(line, &line.text, stop, rtl)
+    } else {
+        expanded_layout(line, &line.text, stop)
+    };
+    if let Some(layout) = expanded {
         **line = Arc::new(layout);
     }
+}
+
+// Bisim: whether `layout`'s glyphs go left to right with the text, as
+// `expanded_layout` takes them.
+fn in_text_order(layout: &LineLayout) -> bool {
+    let mut glyphs = layout.runs.iter().flat_map(|run| &run.glyphs);
+    let Some(mut last) = glyphs.next() else {
+        return true;
+    };
+    glyphs.all(|glyph| {
+        let ordered = glyph.index >= last.index && glyph.position.x >= last.position.x;
+        last = glyph;
+        ordered
+    })
+}
+
+// Bisim: `expanded_layout` for a row whose glyphs are not in text order.
+// Each tab, taken from the row's start edge (the right for a right-to-left
+// paragraph), is widened to the next stop counted from that edge, and every
+// glyph after it on screen moves right by what the tabs before it on screen
+// grew.
+fn expanded_visual_layout(
+    layout: &LineLayout,
+    text: &str,
+    stop: Pixels,
+    rtl: bool,
+) -> Option<LineLayout> {
+    if stop <= px(0.) {
+        return None;
+    }
+    // The glyphs left to right; a stable sort keeps a tab with no width
+    // where the shaper put it among the glyphs at its x.
+    let mut on_screen = layout
+        .runs
+        .iter()
+        .flat_map(|run| &run.glyphs)
+        .collect::<Vec<_>>();
+    on_screen.sort_by(|a, b| f32::from(a.position.x).total_cmp(&f32::from(b.position.x)));
+    let tabs = (0..on_screen.len())
+        .filter(|&ix| text[on_screen[ix].index..].starts_with('\t'))
+        .collect::<Vec<_>>();
+    if tabs.is_empty() {
+        return None;
+    }
+    let edge = |ix: usize| f64::from(f32::from(on_screen[ix].position.x));
+    let right_of = |ix: usize| {
+        f64::from(f32::from(
+            on_screen
+                .get(ix + 1)
+                .map_or(layout.width, |next| next.position.x),
+        ))
+    };
+    let width = f64::from(f32::from(layout.width));
+    let stop = f64::from(f32::from(stop));
+    let mut grown = vec![0_f64; tabs.len()];
+    let mut grown_before = 0_f64;
+    let mut widen = |t: usize| {
+        let (start, end) = if rtl {
+            (width - right_of(tabs[t]), width - edge(tabs[t]))
+        } else {
+            (edge(tabs[t]), right_of(tabs[t]))
+        };
+        let next_stop = next_tab_stop(start + grown_before, stop);
+        grown[t] = (next_stop - (end + grown_before)).max(0.);
+        grown_before += grown[t];
+    };
+    if rtl {
+        (0..tabs.len()).rev().for_each(&mut widen);
+    } else {
+        (0..tabs.len()).for_each(&mut widen);
+    }
+
+    // Each glyph's place on screen, and how far the tabs on its left grew.
+    let mut shift_at = vec![0_f64; on_screen.len()];
+    let (mut shift, mut next_tab) = (0_f64, 0);
+    for (ix, shift_here) in shift_at.iter_mut().enumerate() {
+        *shift_here = shift;
+        if tabs.get(next_tab) == Some(&ix) {
+            shift += grown[next_tab];
+            next_tab += 1;
+        }
+    }
+    let ranks = on_screen
+        .iter()
+        .enumerate()
+        .map(|(rank, glyph)| (std::ptr::from_ref(*glyph) as usize, rank))
+        .collect::<std::collections::HashMap<_, _>>();
+    let rank = |glyph: &ShapedGlyph| ranks[&(std::ptr::from_ref(glyph) as usize)];
+    let runs = layout
+        .runs
+        .iter()
+        .map(|run| ShapedRun {
+            font_id: run.font_id,
+            glyphs: run
+                .glyphs
+                .iter()
+                .map(|glyph| ShapedGlyph {
+                    position: gpui::point(
+                        glyph.position.x + px(shift_at[rank(glyph)] as f32),
+                        glyph.position.y,
+                    ),
+                    ..glyph.clone()
+                })
+                .collect(),
+        })
+        .collect();
+    Some(LineLayout {
+        font_size: layout.font_size,
+        width: layout.width + px(shift as f32),
+        ascent: layout.ascent,
+        descent: layout.descent,
+        runs,
+        len: layout.len,
+    })
 }
 
 /// The width of `layout` (shaped from `text`) once its tabs are expanded.
 pub(crate) fn expanded_width(layout: &LineLayout, text: &str, stop: Pixels) -> Pixels {
     if stop <= px(0.) {
         return layout.width;
+    }
+    // Bisim: the wrapper measures a row the way `expand_tabs` will draw it;
+    // a piece of a paragraph it measures takes the direction of its own
+    // first strong character.
+    if text.contains('\t') && !in_text_order(layout) {
+        let rtl = unicode_bidi::get_base_direction(text) == unicode_bidi::Direction::Rtl;
+        return expanded_visual_layout(layout, text, stop, rtl).map_or(layout.width, |l| l.width);
     }
 
     layout.width
