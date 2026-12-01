@@ -26,7 +26,10 @@ is. What does not, because GPUI Kit decides it itself, is patched here:
   tab drew its words over each other;
 - an arrow key put the caret on the paragraph's side of a selection, and
   Home and End went to the ends of a wrapped paragraph, where Bisim's web
-  composer (the browser) does otherwise.
+  composer (the browser) does otherwise;
+- a Persian menu by the window's right edge opened its submenu on top of
+  itself, and a submenu's row could not be drawn as the app draws its own
+  rows.
 
 Every change carries a `Bisim:` comment, so `git grep -n "Bisim:"` lists
 them all.
@@ -46,6 +49,7 @@ layer, the component layer and a clippy allowance.
 | E | `input: Widen the tabs of a right-to-left row on screen, from its start` | yes |
 | F | `styled: Float popups, dialogs, sheets, notifications and tooltips in an app's glass` | yes |
 | G | `input: Arrow keys, Home and End as the browser moves them in Bisim's composer` | no: could go upstream as it is |
+| H | `menu: Open a submenu on the left of a menu in a window Bisim's GPUI fork mirrors`, `menu: Let an application draw a submenu's row` | the first yes, the second no |
 
 **A.** `crates/base/src/input/base/element.rs`, `layout_lines`. The textarea
 wraps a paragraph itself and shapes each visual row with `shape_line`. With
@@ -314,3 +318,27 @@ crates.io GPUI was compiled, and D has no test of its own.
 With G, run on 2026-12-01 against the fork's `text` branch
 (`F=../gpui-fast-text/compat`): 560 tests, the same nine fail and nothing
 else.
+
+**H.** `crates/component/src/menu/popup_menu.rs`. Two things a Persian
+context menu showed. A submenu's `anchored` element is placed where it is
+laid out, and in a window Bisim's GPUI fork lays out right to left the
+fork mirrors where it sits (the row's right end) and its child's left
+offset, but keeps its anchor. GPUI Kit's own direction stays left to right
+there, so a menu by the window's right edge, where a Persian menu usually
+is, took the flip meant for a left-to-right one (no room on the right) and
+its submenu landed on top of it. `update_submenu_menu_anchor` now asks the
+window (`Window::layout_direction`, the fork's): mirrored, a submenu opens
+on the left and flips to the right only without room there.
+`submenu_placement` holds what the element gets, the pair that lands on
+that side once mirrored; `submenu_anchor` keeps the physical side, which
+Left and Right and the parent's side read, so Left opens a submenu on the
+left. The flip to the right in a mirrored window was worked out, not seen:
+no menu of Bisim's app with a submenu sits near the left edge in Persian.
+
+The second commit adds `PopupMenu::submenu_element(label, render, ...)`, a
+submenu whose row the application draws whole, the chevron included, as
+`PopupMenuItem::element` draws an item's; `label` still names it. Bisim's
+menus draw every row themselves (14 px, medium, 32 px tall, the icon at
+the end, as Discord's), and GPUI Kit's submenu row was shorter and
+lighter beside them. The rows are kept by the submenu's entity, so
+`PopupMenuItem::Submenu` keeps its shape.
