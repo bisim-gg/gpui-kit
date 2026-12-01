@@ -7,6 +7,7 @@ use crate::{ActiveTheme, ElementExt, Icon, IconName, Sizable as _, h_flex, v_fle
 use crate::{Side, Size, kbd::Kbd};
 use gpui::{
     Action, Anchor, AnyElement, App, AppContext, Bounds, Context, DismissEvent, Edges, Entity,
+    EntityId,
     EventEmitter, FocusHandle, Focusable, InteractiveElement, IntoElement, KeyBinding,
     ParentElement, Pixels, Rems, Render, Role, ScrollHandle, SharedString,
     StatefulInteractiveElement, Styled, WeakEntity, Window, anchored, deferred, div,
@@ -15,7 +16,7 @@ use gpui::{
 use gpui::{ClickEvent, Half, MouseDownEvent, OwnedMenuItem, Point, Subscription};
 use gpui_base::{LayoutDirection, LogicalStyledExt as _, TestSupportExt as _};
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 const CONTEXT: &str = "PopupMenu";
@@ -325,6 +326,9 @@ pub struct PopupMenu {
     /// arrow keys read; under Bisim's GPUI fork a right-to-left window
     /// mirrors the element itself, so the two differ there.
     submenu_placement: (Anchor, Pixels),
+    /// Bisim: rows an application draws itself for submenus added with
+    /// [`PopupMenu::submenu_element`], by the submenu's entity.
+    submenu_rows: HashMap<EntityId, Rc<dyn Fn(&mut Window, &mut App) -> AnyElement>>,
 
     /// Paint priority for this menu layer. The top-level menu starts at 1 and
     /// each nested submenu increments it, so deeper levels are always drawn on
@@ -370,6 +374,7 @@ impl PopupMenu {
             size: Size::default(),
             submenu_anchor: (Anchor::TopLeft, Pixels::ZERO),
             submenu_placement: (Anchor::TopLeft, Pixels::ZERO),
+            submenu_rows: HashMap::default(),
             priority: gpui_base::POPUP_PRIORITY,
             _subscriptions: vec![],
         }
@@ -747,6 +752,27 @@ impl PopupMenu {
         self.menu_items.push(
             PopupMenuItem::submenu(label, submenu).when_some(icon, |this, icon| this.icon(icon)),
         );
+        self
+    }
+
+    /// Bisim: add a Submenu whose row `render` draws whole, the chevron
+    /// included, as [`PopupMenuItem::element`] draws an item's. `label` still
+    /// names it for search and screen readers.
+    pub fn submenu_element<E: IntoElement>(
+        mut self,
+        label: impl Into<SharedString>,
+        render: impl Fn(&mut Window, &mut App) -> E + 'static,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        f: impl Fn(PopupMenu, &mut Window, &mut Context<PopupMenu>) -> PopupMenu + 'static,
+    ) -> Self {
+        self = self.submenu_with_icon(None, label, window, cx, f);
+        if let Some(PopupMenuItem::Submenu { menu, .. }) = self.menu_items.last() {
+            self.submenu_rows.insert(
+                menu.entity_id(),
+                Rc::new(move |window, cx| render(window, cx).into_any_element()),
+            );
+        }
         self
     }
 
@@ -1530,31 +1556,36 @@ impl PopupMenu {
                         .size_full()
                         .items_center()
                         .gap_x_1()
-                        .children(Self::render_icon(
-                            has_left_icon,
-                            false,
-                            icon.clone(),
-                            window,
-                            cx,
-                        ))
-                        .child(
-                            h_flex()
-                                .flex_row_dir(cx)
-                                .flex_1()
-                                .gap_2()
-                                .items_center()
-                                .justify_between()
-                                .child(label.clone())
+                        .map(|this| match self.submenu_rows.get(&menu.entity_id()) {
+                            // Bisim: a row the application draws itself.
+                            Some(render) => this.child(render(window, cx)),
+                            None => this
+                                .children(Self::render_icon(
+                                    has_left_icon,
+                                    false,
+                                    icon.clone(),
+                                    window,
+                                    cx,
+                                ))
                                 .child(
-                                    Icon::new(if LayoutDirection::global(cx).is_rtl() {
-                                        IconName::ChevronLeft
-                                    } else {
-                                        IconName::ChevronRight
-                                    })
-                                    .xsmall()
-                                    .text_color(cx.theme().muted_foreground),
+                                    h_flex()
+                                        .flex_row_dir(cx)
+                                        .flex_1()
+                                        .gap_2()
+                                        .items_center()
+                                        .justify_between()
+                                        .child(label.clone())
+                                        .child(
+                                            Icon::new(if LayoutDirection::global(cx).is_rtl() {
+                                                IconName::ChevronLeft
+                                            } else {
+                                                IconName::ChevronRight
+                                            })
+                                            .xsmall()
+                                            .text_color(cx.theme().muted_foreground),
+                                        ),
                                 ),
-                        ),
+                        }),
                 )
                 .when(selected, |this| {
                     this.child({
