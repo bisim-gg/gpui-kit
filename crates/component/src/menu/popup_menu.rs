@@ -320,6 +320,11 @@ pub struct PopupMenu {
     scroll_handle: ScrollHandle,
     // This will update on render
     submenu_anchor: (Anchor, Pixels),
+    /// Bisim: the anchor and left offset the submenu's `anchored` element
+    /// gets. `submenu_anchor` keeps the side the submenu opens on, which the
+    /// arrow keys read; under Bisim's GPUI fork a right-to-left window
+    /// mirrors the element itself, so the two differ there.
+    submenu_placement: (Anchor, Pixels),
 
     /// Paint priority for this menu layer. The top-level menu starts at 1 and
     /// each nested submenu increments it, so deeper levels are always drawn on
@@ -364,6 +369,7 @@ impl PopupMenu {
             external_link_icon: true,
             size: Size::default(),
             submenu_anchor: (Anchor::TopLeft, Pixels::ZERO),
+            submenu_placement: (Anchor::TopLeft, Pixels::ZERO),
             priority: gpui_base::POPUP_PRIORITY,
             _subscriptions: vec![],
         }
@@ -1289,9 +1295,12 @@ impl PopupMenu {
             .filter(|width| *width > Pixels::ZERO)
             .unwrap_or(bounds.size.width);
         let rem_size = window.rem_size();
+        // Bisim: a window Bisim's GPUI fork lays out right to left ends on
+        // the left, as one with GPUI Kit's own direction right to left does.
+        let mirrored = window_mirrors(window);
         // A submenu opens on the end side: right in LTR, left in RTL, and
         // flips only when it would run past the window on that side.
-        let open_left = if LayoutDirection::global(cx).is_rtl() {
+        let open_left = if mirrored || LayoutDirection::global(cx).is_rtl() {
             bounds.left() - submenu_width >= Pixels::ZERO
         } else {
             bounds.right() + submenu_width > window.viewport_size().width
@@ -1306,10 +1315,32 @@ impl PopupMenu {
         };
 
         let is_bottom_pos = bounds.origin.y + bounds.size.height > window.bounds().size.height;
-        self.submenu_anchor = if is_bottom_pos {
-            (anchor.other_side_along(gpui::Axis::Vertical), left)
+        let vertical = |anchor: Anchor| {
+            if is_bottom_pos {
+                anchor.other_side_along(gpui::Axis::Vertical)
+            } else {
+                anchor
+            }
+        };
+        self.submenu_anchor = (vertical(anchor), left);
+        // Bisim: the fork mirrors where the `anchored` element sits (the
+        // row's right end) and its child's left offset, but keeps an in-place
+        // element's anchor. So the pair that opens a submenu on the right
+        // left to right opens it on the left here, the mirror of it; the
+        // right needs the element's own width and the gap left to right has
+        // taken back.
+        self.submenu_placement = if !mirrored {
+            self.submenu_anchor
+        } else if open_left {
+            (
+                vertical(Anchor::TopLeft),
+                bounds.size.width - rems(0.5).to_pixels(rem_size),
+            )
         } else {
-            (anchor, left)
+            (
+                vertical(Anchor::TopLeft),
+                -(submenu_width + rems(1.).to_pixels(rem_size)),
+            )
         };
     }
 
@@ -1527,7 +1558,7 @@ impl PopupMenu {
                 )
                 .when(selected, |this| {
                     this.child({
-                        let (anchor, left) = self.submenu_anchor;
+                        let (anchor, left) = self.submenu_placement;
                         let is_bottom_pos =
                             matches!(anchor, Anchor::BottomLeft | Anchor::BottomRight);
                         deferred(
@@ -1549,6 +1580,20 @@ impl PopupMenu {
                     })
                 }),
         }
+    }
+}
+
+/// Bisim: whether Bisim's GPUI fork lays this window out right to left,
+/// mirroring what is drawn in it.
+fn window_mirrors(window: &Window) -> bool {
+    #[cfg(feature = "gpui-fast")]
+    {
+        window.layout_direction().is_rtl()
+    }
+    #[cfg(not(feature = "gpui-fast"))]
+    {
+        let _ = window;
+        false
     }
 }
 
