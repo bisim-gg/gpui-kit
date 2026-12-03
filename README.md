@@ -1,3 +1,10 @@
+> **Bisim's fork** (branch `bisim` of [bisim-gg/gpui-kit](https://github.com/bisim-gg/gpui-kit)): GPUI Kit on
+> [Bisim's GPUI fork](https://github.com/bisim-gg/gpui-fast/tree/bisim), for apps in Persian, Arabic, Hebrew and
+> other right-to-left scripts. The text box shapes, selects and moves by each paragraph's direction, a Persian menu
+> opens its submenu on the right side, and GPUI Kit's own right-to-left turns itself off in a window the GPUI fork
+> mirrors, so nothing is mirrored twice. Every patch, how to depend on it and how its tests run: [BISIM.md](BISIM.md).
+> برای برنامه‌های فارسی: این فورک همراه با فورک GPUI بی‌سیم، کادر متن و منوها را برای راست‌به‌چپ درست می‌کند؛ جزئیات در BISIM.md.
+
 <p align="center">
   <img src="https://raw.githubusercontent.com/longbridge/gpui-kit/main/website/public/logo.svg" width="112" alt="GPUI Kit logo" />
   <br>

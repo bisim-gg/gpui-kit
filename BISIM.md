@@ -50,6 +50,7 @@ layer, the component layer and a clippy allowance.
 | F | `styled: Float popups, dialogs, sheets, notifications and tooltips in an app's glass` | yes |
 | G | `input: Arrow keys, Home and End as the browser moves them in Bisim's composer` | no: could go upstream as it is |
 | H | `menu: Open a submenu on the left of a menu in a window Bisim's GPUI fork mirrors`, `menu: Let an application draw a submenu's row` | the first yes, the second no |
+| I | `root: Turn GPUI Kit's own right-to-left off in a window Bisim's GPUI fork mirrors` | yes |
 
 **A.** `crates/base/src/input/base/element.rs`, `layout_lines`. The textarea
 wraps a paragraph itself and shapes each visual row with `shape_line`. With
@@ -202,6 +203,19 @@ across a Latin word and across a Persian and an English line) and
 `test_home_and_end_go_to_the_ends_of_a_wrapped_row`. G needs nothing from
 Bisim's GPUI fork.
 
+**I.** `crates/base/src/layout_direction.rs` (`yield_to_mirrored_window`)
+and `crates/base/src/root.rs`. GPUI Kit's own right-to-left and the GPUI
+fork's mirrored window must never be on together (the window is mirrored
+twice and comes out left to right), and GPUI Kit turns its own on by itself
+on a right-to-left system (`init` reads the system's language). Bisim's app
+turned it off by hand after `gpui_kit::init`; an app that did not would have
+looked fine on an English Windows and broken on a Persian one. `Root` now
+checks at every render: in a window the fork lays out right to left
+(`Window::layout_direction`), GPUI Kit's direction goes back to left to
+right, once, with a warning in the log. A window the fork leaves left to
+right keeps GPUI Kit's own right-to-left, so an app can still use GPUI Kit's
+model alone. Test: `a_mirrored_window_turns_gpui_kits_right_to_left_off`.
+
 ## Not patched
 
 Left to the app, or still open:
@@ -258,6 +272,45 @@ The app's dependency stays `gpui-kit = { version = "0.11.0", features =
 Windows Cargo says the `calloop` patch was not used (it is for Linux), and
 in a graph with no HTTP client it says the same of `gpui-pre-reqwest-client`;
 both are harmless.
+
+### From git, in another app
+
+The same block with git sources instead of paths: the GPUI fork's crates from
+`https://github.com/bisim-gg/gpui-fast` and this fork's from
+`https://github.com/bisim-gg/gpui-kit`, both on branch `bisim`:
+
+```toml
+[dependencies]
+gpui-kit = { version = "0.11.0", features = ["gpui-fast"] }
+
+[patch.crates-io]
+gpui-pre = { git = "https://github.com/bisim-gg/gpui-fast", branch = "bisim" }
+gpui-pre-platform = { git = "https://github.com/bisim-gg/gpui-fast", branch = "bisim" }
+gpui-pre-macros = { git = "https://github.com/bisim-gg/gpui-fast", branch = "bisim" }
+gpui-pre-sum-tree = { git = "https://github.com/bisim-gg/gpui-fast", branch = "bisim" }
+gpui-pre-web = { git = "https://github.com/bisim-gg/gpui-fast", branch = "bisim" }
+gpui-fast = { git = "https://github.com/bisim-gg/gpui-fast", branch = "bisim" }
+gpui-fast-platform = { git = "https://github.com/bisim-gg/gpui-fast", branch = "bisim" }
+gpui-fast-web = { git = "https://github.com/bisim-gg/gpui-fast", branch = "bisim" }
+gpui-kit = { git = "https://github.com/bisim-gg/gpui-kit", branch = "bisim" }
+gpui-base = { git = "https://github.com/bisim-gg/gpui-kit", branch = "bisim" }
+gpui-component = { git = "https://github.com/bisim-gg/gpui-kit", branch = "bisim" }
+gpui-component-macros = { git = "https://github.com/bisim-gg/gpui-kit", branch = "bisim" }
+gpui-kit-assets = { git = "https://github.com/bisim-gg/gpui-kit", branch = "bisim" }
+async-process = { git = "https://github.com/zed-industries/async-process.git", rev = "0b6d6713570af61806e1e5cb40e0f757cb93fd9d" }
+async-task = { git = "https://github.com/zed-industries/async-task.git", rev = "015845a19fc31752c02367567d3b8900a406f9da" }
+calloop = { git = "https://github.com/zed-industries/calloop" }
+```
+
+Then choose one right-to-left model per window. Either the GPUI fork's, for
+an app written with physical styles (`pl`, `left`, `flex_row`), as Bisim's:
+`window.set_layout_direction(gpui::LayoutDirection::Rtl)`, which mirrors the
+whole window; patch I keeps GPUI Kit's own off there. Or GPUI Kit's
+(`gpui_base::LayoutDirection::Rtl.set_global(cx)`, or a right-to-left
+system), for an app written with GPUI Kit's logical helpers (`ps`, `me`,
+`border_s`), leaving the window left to right. In both, every paragraph
+still takes its own direction, and Persian text is shaped, selected and
+edited correctly.
 
 ## Syncing with a new GPUI Kit release
 
