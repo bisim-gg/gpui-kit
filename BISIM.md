@@ -52,6 +52,7 @@ layer, the component layer and a clippy allowance.
 | H | `menu: Open a submenu on the left of a menu in a window Bisim's GPUI fork mirrors`, `menu: Let an application draw a submenu's row` | the first yes, the second no |
 | I | `root: Turn GPUI Kit's own right-to-left off in a window Bisim's GPUI fork mirrors` | yes |
 | J | `slider: Grow from the right in a window Bisim's GPUI fork mirrors` | yes |
+| K | the commit that lets the list glide the fork's smooth wheel and notify the state only for what it shows, `message_scroller: Test the second look after a scroll dispatched between frames`, `message_scroller: Speak of the fork's own wheel glide in patch K` | yes |
 
 **A.** `crates/base/src/input/base/element.rs`, `layout_lines`. The textarea
 wraps a paragraph itself and shapes each visual row with `shape_line`. With
@@ -227,6 +228,62 @@ bar now notes at prepaint whether its window is mirrored
 the arrow keys as a right-to-left one does. Test:
 `a_slider_in_a_mirrored_window_grows_from_the_right`.
 
+**K.** `crates/component/src/message_scroller.rs` (`MessageScrollerState::new`
+and its scroll handler, `set_notify_near_start`, `MessageScroller::render`).
+Bisim's desktop app turns on the GPUI fork's smooth wheel, Bisim Glide, with
+the fork's global `gpui::WheelScrolling::Smooth`: a notch moves 100 px
+(three lines of 100/3 px) over a few frames instead of at once, on the
+fork's own motion model (the fork's `docs/bisim.md`, "Smooth wheel
+scrolling" and "Bisim Glide"). K does not depend on how that glide is
+shaped. The fork glides a div and a GPUI `list` from their own wheel
+listeners, but a `MessageScroller`'s wheel was `ScrollBounce`'s: it claims
+the wheel in capture, moves the list at once and stops propagation, so the
+transcript never glided. Both changes act only under that global, and only
+where `ScrollBounce::enabled_by_default()` is false (Windows, Linux); where
+the bounce bounces (macOS, iOS, Android) nothing changes, and without the
+global everything is upstream's.
+
+- The bounce is built with `scroll_wheel(false)`. Disabled there, it then
+  registers no wheel listener at all, so the list's own listener, the
+  fork's, takes a notch and glides it, and takes a touchpad's pixels 1:1 as
+  before.
+- A glide scrolls the list on every frame, and the list's scroll handler
+  notified the state on every scroll. The view that renders the scroller
+  reads the state, so every frame of a glide rendered the transcript's rows
+  again. The handler now notifies only when `is_scrolled_up` differs from
+  what the scroller last showed, or while the row at the top is within
+  `set_notify_near_start(Some(rows))` rows of the start: an app that loads
+  older rows when it observes the state near the start passes the row it
+  loads at (`None`, the default, notifies on the change alone). It reads
+  the state and never updates it. The trap: a scroll only stops following
+  the tail; the list resumes it in its next layout, after the scroll was
+  told, back within a pixel of its end. So the scroller looks again at the
+  start of each of the next two frames (`Window::on_next_frame`, no
+  animation frame and no refresh) and notifies once if `is_scrolled_up`
+  changed; without that the jump button stayed up after a glide back to
+  the live end.
+
+What stays instant under the global: every other GPUI Kit scroller that
+goes through `ScrollBounce` (menus, Command, Table, the Settings page,
+GPUI Kit's List and Sidebar), the Input and Textarea's own scrolling and
+the `ScrollableMask` strips; gliding those needs a gpui-base change, a later
+phase and the user's call. Scrollbar drags, `scroll_to_item`,
+`scroll_to_end` and the jump button stay instant and end a glide. The
+scrollbar and the jump button are still drawn in the owner's view, so their
+fades still take the list off its layer for a moment; drawing them in a view
+of their own waits for a measurement.
+
+K needs Bisim's GPUI fork: `gpui::WheelScrolling` exists only there. Tests:
+`a_notch_glides_the_transcript_under_the_smooth_wheel` (without the global
+the bounce moves the transcript at once and tells the state; with it nothing
+moves as the notch is dispatched, the first frame moves part of the notch,
+the transcript lands 100 px on within fourteen frames at 60 Hz, and nothing
+is told mid-list; it pins no shape of the glide) and
+`a_glide_notifies_the_state_only_when_what_it_shows_changes` (once leaving
+the live end, once back at it after a glide and after a touchpad's scroll,
+nothing mid-list, one notification a frame inside the band and none without
+one).
+
 ## Not patched
 
 Left to the app, or still open:
@@ -382,6 +439,25 @@ crates.io GPUI was compiled, and D has no test of its own.
 With G, run on 2026-12-01 against the fork's `text` branch
 (`F=../gpui-fast-text/compat`): 560 tests, the same nine fail and nothing
 else.
+
+With K, run on 2026-12-03 against the fork at `ebb2e25` (`F` the `compat`
+of a worktree at that commit): `gpui-component`'s `theme`, `scroll` and
+`message_scroller` tests pass (128, K's two included), and `cargo clippy
+-p gpui-component --features gpui-fast,test-support --lib --tests` is clean.
+`gpui-base`, which K does not touch, run with `scroll_bounce` added to the
+filter: 588 tests, the same nine fail, and four list tests of
+`scroll_bounce::tests` that the filter above never ran
+(`list_stretches_only_the_distance_past_either_edge`,
+`phaseless_wheel_scrolls_back_right_after_bouncing` and the two
+`trackpad_..._between_frames_does_not_bounce_in_the_middle`). They fail the
+same without K; whether they fail against crates.io GPUI too was not
+checked.
+
+With K's tests made independent of the glide's shape, run on 2026-12-04
+against the fork at `a3cb6d8`, where Bisim Glide is written but the wheel
+still runs on the curve before it: `gpui-component`'s `theme`, `scroll` and
+`message_scroller` tests pass (128), and clippy as above is clean. They
+have not yet run with Bisim Glide driving the wheel.
 
 **H.** `crates/component/src/menu/popup_menu.rs`. Two things a Persian
 context menu showed. A submenu's `anchored` element is placed where it is

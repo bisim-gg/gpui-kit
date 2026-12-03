@@ -16,6 +16,24 @@ const LIST_OVERDRAW: gpui::Pixels = px(400.);
 const JUMP_BUTTON_TRANSITION: Duration = Duration::from_millis(200);
 const BOTTOM_FADE_TRANSITION: Duration = Duration::from_millis(200);
 
+// Bisim: whether the list glides this scroller's wheel. The app asked for
+// the fork's smooth wheel, Bisim Glide (`gpui::WheelScrolling::Smooth`,
+// Bisim's GPUI fork), where `ScrollBounce` does not bounce, as on Windows:
+// the list's own wheel listener, the fork's, then takes a notch and glides
+// it. Where the bounce bounces, it keeps the wheel and nothing glides.
+fn list_glides(cx: &App) -> bool {
+    matches!(
+        cx.try_global::<gpui::WheelScrolling>(),
+        Some(gpui::WheelScrolling::Smooth)
+    ) && !gpui_base::ScrollBounce::enabled_by_default()
+}
+
+// Bisim: the frames after a scroll of a gliding list in which its layout can
+// resume following the tail: the next one for a glide's step, taken before
+// its frame's layout, and the one after for a scroll dispatched between
+// frames (a touchpad's), whose next frame starts before that layout.
+const LAYOUT_RECHECK_FRAMES: usize = 2;
+
 /// The entity-owned scrolling state for a [`MessageScroller`].
 ///
 /// The state owns only GPUI's virtual-list bookkeeping. Message data remains
@@ -23,6 +41,12 @@ const BOTTOM_FADE_TRANSITION: Duration = Duration::from_millis(200);
 /// [`MessageScroller::new`].
 pub struct MessageScrollerState {
     list_state: ListState,
+    // Bisim: the rows from the start within which a scroll of a gliding
+    // list notifies the state (`set_notify_near_start`).
+    notify_near_start: Option<usize>,
+    // Bisim: `is_scrolled_up` as the scroller last showed it, or as a scroll
+    // last notified it (`scroll_notifies`).
+    shown_scrolled_up: std::cell::Cell<bool>,
 }
 
 impl MessageScrollerState {
@@ -36,15 +60,85 @@ impl MessageScrollerState {
         list_state.set_follow_mode(FollowMode::Tail);
 
         let weak_state = cx.weak_entity();
-        list_state.set_scroll_handler(move |_, _, cx| {
+        // Bisim: the handler takes the window, to look again after layout.
+        list_state.set_scroll_handler(move |_, window, cx| {
             let weak_state = weak_state.clone();
+            // Bisim: a gliding list's scroll that reaches its end leaves it
+            // scrolled up until the list lays out again and resumes
+            // following, after this scroll is told: look again then.
+            if list_glides(cx) {
+                Self::recheck_after_layout(weak_state.clone(), LAYOUT_RECHECK_FRAMES, window);
+            }
 
             cx.defer(move |cx| {
+                // Bisim: a glide scrolls the list on every frame, and a
+                // notified state renders the view that reads it again, its
+                // rows included. While the list glides, a scroll notifies
+                // only what that view shows of it.
+                if list_glides(cx)
+                    && let Some(state) = weak_state.upgrade()
+                    && !state.read(cx).scroll_notifies()
+                {
+                    return;
+                }
                 let _ = weak_state.update(cx, |_, cx| cx.notify());
             });
         });
 
-        Self { list_state }
+        Self {
+            list_state,
+            notify_near_start: None,
+            shown_scrolled_up: std::cell::Cell::new(false),
+        }
+    }
+
+    // Bisim: the band a gliding list still notifies the state in.
+    /// Set how near the start a scroll still notifies the state while the
+    /// list glides.
+    ///
+    /// Under the fork's smooth wheel, Bisim Glide
+    /// (`gpui::WheelScrolling::Smooth` in an app on Bisim's GPUI fork, where
+    /// `ScrollBounce` does not bounce), a notch scrolls the list on every
+    /// frame of its glide, so a scroll notifies the state only when
+    /// [`Self::is_scrolled_up`] changes, or while the index of the row at the
+    /// top of the viewport ([`Self::logical_scroll_top`]) is at most `rows`.
+    /// `None`, the default, notifies on the change alone: an app that loads
+    /// older rows when it observes the state near the start passes the
+    /// distance it loads at. Otherwise every scroll notifies the state.
+    pub fn set_notify_near_start(&mut self, rows: Option<usize>) {
+        self.notify_near_start = rows;
+    }
+
+    // Bisim: whether a scroll of a gliding list is to notify the state: what
+    // the scroller shows of `is_scrolled_up` changed, or the top row is
+    // within the band. It only reads the state, so the state is not updated.
+    fn scroll_notifies(&self) -> bool {
+        let scrolled_up = self.is_scrolled_up();
+        self.shown_scrolled_up.replace(scrolled_up) != scrolled_up
+            || self
+                .notify_near_start
+                .is_some_and(|rows| self.list_state.logical_scroll_top().item_ix <= rows)
+    }
+
+    // Bisim: a scroll of a gliding list only stops following the tail; the
+    // list resumes it when it next lays out, back within a pixel of its end,
+    // and no scroll tells the state then. Look at the start of each of the
+    // next `frames` frames, after the layout before it, and notify the state
+    // once `is_scrolled_up` differs from what the scroller shows, or a jump
+    // pill would stay up at the live end.
+    fn recheck_after_layout(state: gpui::WeakEntity<Self>, frames: usize, window: &Window) {
+        window.on_next_frame(move |window, cx| {
+            let Some(entity) = state.upgrade() else {
+                return;
+            };
+            let this = entity.read(cx);
+            let scrolled_up = this.is_scrolled_up();
+            if this.shown_scrolled_up.replace(scrolled_up) != scrolled_up {
+                entity.update(cx, |_, cx| cx.notify());
+            } else if frames > 1 {
+                Self::recheck_after_layout(state, frames - 1, window);
+            }
+        });
     }
 
     /// Return the current number of rows known by the virtual list.
@@ -342,7 +436,10 @@ impl RenderOnce for MessageScroller {
         let root_id = self.id.clone();
         let (list_state, scrolled_up) = {
             let state = self.state.read(cx);
-            (state.list_state.clone(), state.is_scrolled_up())
+            let scrolled_up = state.is_scrolled_up();
+            // Bisim: what is shown, which a gliding list's scroll compares.
+            state.shown_scrolled_up.set(scrolled_up);
+            (state.list_state.clone(), scrolled_up)
         };
         let show_jump_button = self.jump_button && scrolled_up;
         let jump_button_visibility = if self.jump_button {
@@ -436,6 +533,9 @@ impl RenderOnce for MessageScroller {
                 // The bounce scrolls the list itself, past the list's own
                 // scroll handler; tell the state, as that handler would.
                 gpui_base::ScrollBounce::new((root_id.clone(), "bounce"), &list_state, list)
+                    // Bisim: where the list glides, the wheel is the list's
+                    // own; the bounce, off there, then takes no part in it.
+                    .scroll_wheel(!list_glides(cx))
                     .on_scroll({
                         let state = self.state.downgrade();
                         move |_, cx| {
@@ -531,6 +631,11 @@ mod tests {
     use super::*;
     use crate::Sizable as _;
     use gpui::AppContext as _;
+    // Bisim: for the tests of the smooth wheel below.
+    use std::{
+        cell::{Cell, RefCell},
+        rc::Rc,
+    };
 
     #[gpui::test]
     fn test_message_scroller_state_builder(cx: &mut gpui::TestAppContext) {
@@ -800,5 +905,272 @@ mod tests {
         assert!(scroller.jump_button_renderer.is_some());
         assert_eq!(scroller.jump_button_transition, Duration::from_millis(300));
         assert_eq!(scroller.bottom_fade, Some(gpui::white()));
+    }
+
+    // Bisim: the transcript under the fork's smooth wheel, Bisim Glide
+    // (`gpui::WheelScrolling`, Bisim's GPUI fork). The tests pin no shape of
+    // the glide, only where it starts, that it moves over frames, and where
+    // it lands.
+
+    /// A frame at 60 Hz.
+    const FRAME: Duration = Duration::from_micros(16_667);
+    /// Frames enough at 60 Hz for a notch's glide from rest to land (the
+    /// fork lands one within twelve), and two more: the scroller looks at
+    /// the list again in the frame after its last step.
+    const GLIDE_FRAMES: usize = 14;
+
+    fn draw_window(cx: &mut gpui::VisualTestContext) {
+        cx.run_until_parked();
+        cx.update(|window, cx| {
+            _ = window.draw(cx);
+        });
+    }
+
+    /// Lets a frame's time pass and delivers the frame, as the platform
+    /// does: a glide steps the list, then the window is drawn.
+    fn next_frame(cx: &mut gpui::VisualTestContext) {
+        cx.executor().advance_clock(FRAME);
+        cx.update(|window, cx| {
+            window.simulate_next_frame(cx);
+        });
+        draw_window(cx);
+    }
+
+    /// A wheel notch of `lines` over the transcript, up when positive.
+    fn notch(cx: &mut gpui::VisualTestContext, lines: f32) {
+        cx.simulate_event(gpui::ScrollEvent {
+            position: gpui::point(px(200.), px(200.)),
+            delta: gpui::ScrollDelta::Lines(gpui::point(0., lines)),
+            ..Default::default()
+        });
+    }
+
+    fn glide(cx: &mut gpui::VisualTestContext, lines: f32) {
+        notch(cx, lines);
+        for _ in 0..GLIDE_FRAMES {
+            next_frame(cx);
+        }
+    }
+
+    /// How far the harness's transcript is scrolled, by its rows: the first
+    /// is 80 px (its 8 px inset, 40 px and the 32 px gap), the others but
+    /// the last 72 px.
+    fn scrolled(state: &Entity<MessageScrollerState>, cx: &mut gpui::VisualTestContext) -> f32 {
+        let top = cx.update(|_, cx| state.read(cx).logical_scroll_top());
+        let above = match top.item_ix {
+            0 => 0.,
+            row => 80. + (row - 1) as f32 * 72.,
+        };
+        above + top.offset_in_item.as_f32()
+    }
+
+    /// Where `ScrollBounce` does not bounce (Windows), the smooth wheel
+    /// leaves the wheel to the list, whose listener glides a notch: nothing
+    /// moves as it is dispatched, the first frame moves part of the notch,
+    /// and the transcript lands 100 px on, with no notification of the
+    /// state on the way. Without it the bounce moves the transcript at once
+    /// and tells the state, as upstream does.
+    #[gpui::test]
+    fn a_notch_glides_the_transcript_under_the_smooth_wheel(cx: &mut gpui::TestAppContext) {
+        cx.update(crate::init);
+        let state = cx.new(|cx| MessageScrollerState::new(30, cx));
+        let (_, cx) = cx.add_window_view({
+            let state = state.clone();
+            move |_, _| ScrollerHarness { state }
+        });
+        let notified = Rc::new(Cell::new(0));
+        let _observer = cx.update(|_, cx| {
+            let notified = notified.clone();
+            cx.observe(&state, move |_, _| notified.set(notified.get() + 1))
+        });
+        draw_window(cx);
+        let from_row_10 = |cx: &mut gpui::VisualTestContext| {
+            cx.update(|_, cx| state.update(cx, |state, cx| state.scroll_to_item(10, cx)));
+            draw_window(cx);
+            assert_eq!(scrolled(&state, cx), 728.);
+            notified.set(0);
+        };
+
+        from_row_10(cx);
+        notch(cx, -3.);
+        assert!(
+            scrolled(&state, cx) > 728.,
+            "upstream's notch moves at once"
+        );
+        assert!(notified.get() > 0, "upstream's notch tells the state");
+
+        cx.update(|window, cx| {
+            cx.set_global(gpui::WheelScrolling::Smooth);
+            window.refresh();
+        });
+        from_row_10(cx);
+        notch(cx, -3.);
+        if gpui_base::ScrollBounce::enabled_by_default() {
+            assert!(
+                scrolled(&state, cx) > 728.,
+                "a bouncing platform keeps the bounce's wheel"
+            );
+            return;
+        }
+        assert_eq!(
+            scrolled(&state, cx),
+            728.,
+            "nothing moves as the notch is dispatched"
+        );
+        next_frame(cx);
+        let first = scrolled(&state, cx);
+        assert!(
+            first > 728. && first < 828.,
+            "the first frame moves part of the notch: {first}"
+        );
+        for _ in 1..GLIDE_FRAMES {
+            next_frame(cx);
+        }
+        let landed = scrolled(&state, cx);
+        assert!(
+            (landed - 828.).abs() < 0.01,
+            "a notch glides 100 px: {landed}"
+        );
+        assert_eq!(notified.get(), 0, "a glide mid-list changes nothing shown");
+    }
+
+    /// While the transcript glides, a scroll notifies the state only when
+    /// whether it is scrolled up changes from what the scroller shows, or
+    /// near the start where the app asked: the frames of a glide do not each
+    /// render the view that reads the state again.
+    #[gpui::test]
+    fn a_glide_notifies_the_state_only_when_what_it_shows_changes(cx: &mut gpui::TestAppContext) {
+        if gpui_base::ScrollBounce::enabled_by_default() {
+            return;
+        }
+        cx.update(|cx| {
+            crate::init(cx);
+            cx.set_global(gpui::WheelScrolling::Smooth);
+        });
+        let state = cx.new(|cx| MessageScrollerState::new(30, cx));
+        let (_, cx) = cx.add_window_view({
+            let state = state.clone();
+            move |_, _| ScrollerHarness { state }
+        });
+        // Each notification, with whether the state was scrolled up then and
+        // the row at the top.
+        let notified = Rc::new(RefCell::new(Vec::<(bool, usize)>::new()));
+        let _observer = cx.update(|_, cx| {
+            let notified = notified.clone();
+            cx.observe(&state, move |state, cx| {
+                let state = state.read(cx);
+                notified
+                    .borrow_mut()
+                    .push((state.is_scrolled_up(), state.logical_scroll_top().item_ix));
+            })
+        });
+        let scrolled_up =
+            |cx: &mut gpui::VisualTestContext| cx.update(|_, cx| state.read(cx).is_scrolled_up());
+        let shown = || -> Vec<bool> {
+            notified
+                .take()
+                .into_iter()
+                .map(|(scrolled_up, _)| scrolled_up)
+                .collect()
+        };
+        let scroll_to_item = |cx: &mut gpui::VisualTestContext, row: usize| {
+            cx.update(|_, cx| state.update(cx, |state, cx| state.scroll_to_item(row, cx)));
+            draw_window(cx);
+            notified.take();
+        };
+        draw_window(cx);
+
+        // From the live end, a notch up: once, as it leaves the end.
+        assert!(!scrolled_up(cx));
+        glide(cx, 3.);
+        assert!(scrolled_up(cx));
+        assert_eq!(shown(), [true], "a notch up from the live end");
+
+        // Back down: once, as it reaches the end again.
+        glide(cx, -3.);
+        assert!(!scrolled_up(cx));
+        assert_eq!(shown(), [false], "a notch back down to the live end");
+
+        // A touchpad's scroll back down to half a pixel short of the end,
+        // dispatched between frames: the list resumes following in the next
+        // frame's layout, and the scroller sees it at the start of the frame
+        // after. (A list with rows above it still unmeasured, as a long
+        // transcript has, is never told it is at its end before that layout.)
+        glide(cx, 3.);
+        assert_eq!(shown(), [true]);
+        let to_end = cx.update(|_, cx| {
+            let list_state = &state.read(cx).list_state;
+            list_state.max_offset_for_scrollbar().y + list_state.scroll_px_offset_for_scrollbar().y
+        });
+        assert!(to_end > px(1.), "{to_end:?} above the end");
+        // Dispatched, and the next frame started, within one update: a test
+        // window lays out as soon as an update's effects are flushed, a real
+        // one only after the next frame's callbacks have run.
+        cx.update(|window, cx| {
+            window.dispatch_event(
+                gpui::PlatformInput::Scroll(gpui::ScrollEvent {
+                    position: gpui::point(px(200.), px(200.)),
+                    delta: gpui::ScrollDelta::Pixels(gpui::point(px(0.), -(to_end - px(0.5)))),
+                    ..Default::default()
+                }),
+                cx,
+            );
+            window.simulate_next_frame(cx);
+        });
+        // Neither the scroll nor the first look came after the list's
+        // layout, so neither tells anything; the second look does.
+        assert!(!scrolled_up(cx));
+        assert_eq!(shown(), [] as [bool; 0], "the scroll and the first look");
+        next_frame(cx);
+        assert_eq!(shown(), [false], "a touchpad's scroll back to the live end");
+
+        // Up, jump to the latest row (which notifies the state itself), and
+        // up again: the second notch is told as the first was.
+        glide(cx, 3.);
+        assert_eq!(shown(), [true]);
+        cx.update(|_, cx| state.update(cx, |state, cx| state.scroll_to_end(cx)));
+        draw_window(cx);
+        assert!(!scrolled_up(cx));
+        notified.take();
+        glide(cx, 3.);
+        assert_eq!(
+            shown(),
+            [true],
+            "a notch up after jumping to the latest row"
+        );
+
+        // Mid-list nothing shown changes.
+        scroll_to_item(cx, 10);
+        glide(cx, -3.);
+        glide(cx, 3.);
+        assert_eq!(shown(), [] as [bool; 0], "glides mid-list");
+
+        // Near the start, where the app asked: every frame that scrolls
+        // within the band, and none before it.
+        cx.update(|_, cx| state.update(cx, |state, _| state.set_notify_near_start(Some(3))));
+        scroll_to_item(cx, 5);
+        notch(cx, 3.);
+        let mut within = 0;
+        for _ in 0..GLIDE_FRAMES {
+            let before = scrolled(&state, cx);
+            next_frame(cx);
+            let top = cx.update(|_, cx| state.read(cx).logical_scroll_top().item_ix);
+            if scrolled(&state, cx) != before && top <= 3 {
+                within += 1;
+            }
+        }
+        let notes = notified.take();
+        assert!(
+            within > 0 && within < GLIDE_FRAMES,
+            "{within} frames in the band"
+        );
+        assert_eq!(notes.len(), within, "one notification a frame in the band");
+        assert!(notes.iter().all(|(_, row)| *row <= 3), "{notes:?}");
+
+        // With no band, as by default, a glide there is not told either.
+        cx.update(|_, cx| state.update(cx, |state, _| state.set_notify_near_start(None)));
+        scroll_to_item(cx, 5);
+        glide(cx, 3.);
+        assert_eq!(shown(), [] as [bool; 0], "no band");
     }
 }
