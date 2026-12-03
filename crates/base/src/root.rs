@@ -277,6 +277,8 @@ impl Render for Root {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         #[cfg(feature = "test-support")]
         crate::test_support::begin_frame(window);
+        // Bisim: never mirrored twice (`layout_direction.rs`).
+        crate::layout_direction::yield_to_mirrored_window(window, cx);
         for plugin in &self.plugins {
             (plugin.prepare)(window, cx);
         }
@@ -534,6 +536,30 @@ mod tests {
     impl RootPlugin for Layer {}
     fn layer(_: &mut Window, _: &mut Context<Layer>) -> Layer {
         Layer
+    }
+
+    // Bisim: a window the GPUI fork mirrors turns GPUI Kit's own right-to-left
+    // off, so nothing is mirrored twice; a left-to-right window leaves it on.
+    #[gpui::test]
+    fn a_mirrored_window_turns_gpui_kits_right_to_left_off(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            crate::init(cx);
+            crate::LayoutDirection::Rtl.set_global(cx);
+        });
+        let (_, cx) = cx.add_window_view(|window, cx| {
+            let content = cx.new(|_| Content);
+            Root::new(content, window, cx)
+        });
+        cx.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            assert_eq!(crate::LayoutDirection::global(cx), crate::LayoutDirection::Rtl);
+            window.set_layout_direction(gpui::LayoutDirection::Rtl);
+            window.refresh();
+        });
+        cx.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            assert_eq!(crate::LayoutDirection::global(cx), crate::LayoutDirection::Ltr);
+        });
     }
 
     #[gpui::test]
