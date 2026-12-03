@@ -51,6 +51,7 @@ layer, the component layer and a clippy allowance.
 | G | `input: Arrow keys, Home and End as Chromium moves them in Bisim's composer` | no: could go upstream as it is |
 | H | `menu: Open a submenu on the left of a menu in a window Bisim's GPUI fork mirrors`, `menu: Let an application draw a submenu's row` | the first yes, the second no |
 | I | `root: Turn GPUI Kit's own right-to-left off in a window Bisim's GPUI fork mirrors` | yes |
+| J | `slider: Grow from the right in a window Bisim's GPUI fork mirrors` | yes |
 
 **A.** `crates/base/src/input/base/element.rs`, `layout_lines`. The textarea
 wraps a paragraph itself and shapes each visual row with `shape_line`. With
@@ -215,6 +216,16 @@ checks at every render: in a window the fork lays out right to left
 right, once, with a warning in the log. A window the fork leaves left to
 right keeps GPUI Kit's own right-to-left, so an app can still use GPUI Kit's
 model alone. Test: `a_mirrored_window_turns_gpui_kits_right_to_left_off`.
+
+**J.** `crates/base/src/slider.rs` (`offset_along`, the keys, the bar's
+prepaint). A slider takes a pointer's place, and the arrow keys' sense,
+from GPUI Kit's own direction. In a window the GPUI fork mirrors, GPUI
+Kit's direction is left to right while the fork draws the slider with its
+minimum on the right, so a click near the left end gave the minimum. The
+bar now notes at prepaint whether its window is mirrored
+(`Window::layout_direction`), and a mirrored slider reads the pointer and
+the arrow keys as a right-to-left one does. Test:
+`a_slider_in_a_mirrored_window_grows_from_the_right`.
 
 ## Not patched
 
