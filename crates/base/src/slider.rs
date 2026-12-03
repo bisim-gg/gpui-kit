@@ -187,6 +187,9 @@ pub struct SliderState {
     dragging: bool,
     /// The touch drag this slider claimed, while one is live.
     touch_drag: Option<TouchDrag>,
+    /// Bisim: drawn in a window Bisim's GPUI fork mirrors, so its minimum is
+    /// on the right though GPUI Kit's own direction is left to right.
+    mirrored: bool,
 }
 
 /// A touch drag claimed by a slider.
@@ -211,6 +214,7 @@ impl SliderState {
             scale: SliderScale::default(),
             dragging: false,
             touch_drag: None,
+            mirrored: false,
         }
     }
 
@@ -478,7 +482,7 @@ impl SliderState {
     fn offset_along(&self, axis: Axis, position: Point<Pixels>, cx: &App) -> Pixels {
         if axis.is_vertical() {
             self.bounds.bottom() - position.y
-        } else if LayoutDirection::global(cx).is_rtl() {
+        } else if LayoutDirection::global(cx).is_rtl() || self.mirrored {
             self.bounds.right() - position.x
         } else {
             position.x - self.bounds.left()
@@ -735,7 +739,9 @@ impl RenderOnce for Slider {
                 .on_key_down({
                     let state = slider_state.clone();
                     move |event: &KeyDownEvent, window, cx| {
-                        let rtl = LayoutDirection::global(cx).is_rtl();
+                        // Bisim: a window the GPUI fork mirrors reads right to left too.
+                        let rtl = LayoutDirection::global(cx).is_rtl()
+                            || window.layout_direction() == gpui::LayoutDirection::Rtl;
                         state.update(cx, |state, cx| {
                             let step = state.accessibility_step();
                             let range = state.max - state.min;
@@ -975,9 +981,14 @@ impl RenderOnce for SliderIndicator {
                 // Only when they moved: with retained views, an update while
                 // the window draws renders every view that reads the state
                 // again.
-                move |bounds, _, cx| {
+                move |bounds, window, cx| {
                     if state.read(cx).bounds != bounds {
                         state.update(cx, |state, _| state.set_bounds(bounds));
+                    }
+                    // Bisim: which end is the minimum, as the fork drew it.
+                    let mirrored = window.layout_direction() == gpui::LayoutDirection::Rtl;
+                    if state.read(cx).mirrored != mirrored {
+                        state.update(cx, |state, _| state.mirrored = mirrored);
                     }
                 }
             })
@@ -1438,6 +1449,19 @@ mod tests {
             state.is_nearer_start(Axis::Horizontal, gpui::point(px(80.), px(0.)), cx)
         });
         assert!(nearer_start);
+    }
+
+    // Bisim: in a window the GPUI fork mirrors, GPUI Kit's own direction
+    // stays left to right, and the slider still grows from the right.
+    #[gpui::test]
+    fn a_slider_in_a_mirrored_window_grows_from_the_right(cx: &mut gpui::TestAppContext) {
+        let (state, cx) = sized(SliderState::new().step(25.), cx);
+        state.update(cx, |state, _| state.mirrored = true);
+        drag(&state, 30., false, cx);
+        assert_eq!(
+            state.read_with(cx, |state, _| state.value()),
+            SliderValue::Single(75.)
+        );
     }
 
     #[gpui::test]
