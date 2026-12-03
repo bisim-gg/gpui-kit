@@ -103,6 +103,27 @@ pub(crate) fn init(cx: &mut App) {
     cx.set_global(GlobalLayoutDirection(direction));
 }
 
+/// Bisim: a window that Bisim's GPUI fork lays out right to left
+/// (`Window::set_layout_direction`) is mirrored whole by the fork, logical
+/// helpers and all, so GPUI Kit's own right-to-left would mirror it a second
+/// time and put it back left to right. When both are on, GPUI Kit's goes back
+/// to left to right (once, with a warning) and the fork's stays: an app that
+/// sets the window's direction never ends up mirrored twice, even on a
+/// right-to-left system, where `init` turns GPUI Kit's on by itself.
+pub(crate) fn yield_to_mirrored_window(window: &gpui::Window, cx: &mut App) {
+    if window.layout_direction() != gpui::LayoutDirection::Rtl
+        || !LayoutDirection::global(cx).is_rtl()
+    {
+        return;
+    }
+    tracing::warn!(
+        "the window is mirrored by the GPUI fork (Window::set_layout_direction), so GPUI Kit's \
+         own right-to-left is turned off: both on would mirror the window twice"
+    );
+    cx.set_global(GlobalLayoutDirection(LayoutDirection::Ltr));
+    cx.refresh_windows();
+}
+
 macro_rules! logical_edge {
     ($(#[$doc:meta])* $name:ident, $start:ident, $end:ident, $len:ty) => {
         $(#[$doc])*
