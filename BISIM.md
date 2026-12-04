@@ -52,7 +52,7 @@ layer, the component layer and a clippy allowance.
 | H | `menu: Open a submenu on the left of a menu in a window Bisim's GPUI fork mirrors`, `menu: Let an application draw a submenu's row` | the first yes, the second no |
 | I | `root: Turn GPUI Kit's own right-to-left off in a window Bisim's GPUI fork mirrors` | yes |
 | J | `slider: Grow from the right in a window Bisim's GPUI fork mirrors` | yes |
-| K | the commit that lets the list glide the fork's smooth wheel and notify the state only for what it shows, `message_scroller: Test the second look after a scroll dispatched between frames`, `message_scroller: Speak of the fork's own wheel glide in patch K`, `message_scroller: Draw the scrollbar, the jump button and the bottom fade in views of their own` | yes |
+| K | `message_scroller: Let the list glide the fork's smooth wheel, and notify the state only for what it shows`, `message_scroller: Draw the scrollbar, the jump button and the bottom fade in views of their own` | yes |
 
 **A.** `crates/base/src/input/base/element.rs`, `layout_lines`. The textarea
 wraps a paragraph itself and shapes each visual row with `shape_line`. With
@@ -493,8 +493,10 @@ With G, run on 2026-12-01 against the fork's `text` branch
 (`F=../gpui-fast-text/compat`): 560 tests, the same nine fail and nothing
 else.
 
-With K, run on 2026-12-03 against the fork at `ebb2e25` (`F` the `compat`
-of a worktree at that commit): `gpui-component`'s `theme`, `scroll` and
+With K, run on 2026-12-03 against the fork's smooth wheel before Bisim
+Glide (`F` the `compat` of a worktree at it; that state now lies inside the
+fork's `a1d4d0f`, which folds its first smooth wheel commits into one):
+`gpui-component`'s `theme`, `scroll` and
 `message_scroller` tests pass (128, K's two included), and `cargo clippy
 -p gpui-component --features gpui-fast,test-support --lib --tests` is clean.
 `gpui-base`, which K does not touch, run with `scroll_bounce` added to the
@@ -507,15 +509,18 @@ same without K; whether they fail against crates.io GPUI too was not
 checked.
 
 With K's tests made independent of the glide's shape, run on 2026-12-04
-against the fork at `a3cb6d8`, where Bisim Glide is written but the wheel
-still runs on the curve before it: `gpui-component`'s `theme`, `scroll` and
-`message_scroller` tests pass (128), and clippy as above is clean. They
-have not yet run with Bisim Glide driving the wheel.
+against the fork with Bisim Glide written but the wheel still on the curve
+before it (also inside `a1d4d0f`): `gpui-component`'s `theme`, `scroll` and
+`message_scroller` tests pass (128), and clippy as above is clean.
 
 With K's chrome in views of its own, run on 2026-12-04 against the fork at
-`3fbcce5`, where Bisim Glide drives the wheel: `gpui-component`'s `theme`,
+`5a34aa1`, where Bisim Glide drives the wheel: `gpui-component`'s `theme`,
 `scroll` and `message_scroller` tests pass (132, the chrome's four
-included), and clippy as above is clean.
+included), and clippy as above is clean. Run again on 2026-12-04 against
+the fork at `6320357`, after its review fixes: the same 132 pass,
+`gpui-shell`'s integration tests pass (9), and `gpui-base` with the filter
+above gives 588 tests with the same thirteen failing (the nine and the four
+`scroll_bounce` list tests).
 
 **H.** `crates/component/src/menu/popup_menu.rs`. Two things a Persian
 context menu showed. A submenu's `anchored` element is placed where it is
