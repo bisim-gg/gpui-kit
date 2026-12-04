@@ -52,7 +52,7 @@ layer, the component layer and a clippy allowance.
 | H | `menu: Open a submenu on the left of a menu in a window Bisim's GPUI fork mirrors`, `menu: Let an application draw a submenu's row` | the first yes, the second no |
 | I | `root: Turn GPUI Kit's own right-to-left off in a window Bisim's GPUI fork mirrors` | yes |
 | J | `slider: Grow from the right in a window Bisim's GPUI fork mirrors` | yes |
-| K | the commit that lets the list glide the fork's smooth wheel and notify the state only for what it shows, `message_scroller: Test the second look after a scroll dispatched between frames`, `message_scroller: Speak of the fork's own wheel glide in patch K` | yes |
+| K | the commit that lets the list glide the fork's smooth wheel and notify the state only for what it shows, `message_scroller: Test the second look after a scroll dispatched between frames`, `message_scroller: Speak of the fork's own wheel glide in patch K`, `message_scroller: Draw the scrollbar, the jump button and the bottom fade in views of their own` | yes |
 
 **A.** `crates/base/src/input/base/element.rs`, `layout_lines`. The textarea
 wraps a paragraph itself and shapes each visual row with `shape_line`. With
@@ -229,7 +229,8 @@ the arrow keys as a right-to-left one does. Test:
 `a_slider_in_a_mirrored_window_grows_from_the_right`.
 
 **K.** `crates/component/src/message_scroller.rs` (`MessageScrollerState::new`
-and its scroll handler, `set_notify_near_start`, `MessageScroller::render`).
+and its scroll handler, `set_notify_near_start`, `MessageScroller::render`,
+and `MessageScrollerChrome`, the views the scroller's chrome is drawn in).
 Bisim's desktop app turns on the GPUI fork's smooth wheel, Bisim Glide, with
 the fork's global `gpui::WheelScrolling::Smooth`: a notch moves 100 px
 (three lines of 100/3 px) over a few frames instead of at once, on the
@@ -268,10 +269,45 @@ goes through `ScrollBounce` (menus, Command, Table, the Settings page,
 GPUI Kit's List and Sidebar), the Input and Textarea's own scrolling and
 the `ScrollableMask` strips; gliding those needs a gpui-base change, a later
 phase and the user's call. Scrollbar drags, `scroll_to_item`,
-`scroll_to_end` and the jump button stay instant and end a glide. The
-scrollbar and the jump button are still drawn in the owner's view, so their
-fades still take the list off its layer for a moment; drawing them in a view
-of their own waits for a measurement.
+`scroll_to_end` and the jump button stay instant and end a glide.
+
+The scroller's chrome is drawn in views of its own (the fourth commit):
+
+- As a glide leaves the live end, the scrollbar fades in (in the theme's
+  Hover mode, over 300 ms) and the jump button and the bottom fade come in
+  (200 ms each). Each asks for animation frames, and a frame asked for
+  renders the view that asked again. Drawn in the view holding the
+  scroller, they rendered that view, and the fork takes a list off its
+  scroll layer when the view holding it asks for frames from outside it:
+  measured in Bisim's desktop app, a glide leaving the live end was drawn
+  without its layer for its first 310 to 318 ms, and one that only brought
+  the jump button in for about 213 ms.
+- They are now drawn in two views `MessageScrollerState` owns
+  (`MessageScrollerChrome`): one over the viewport, with the bottom fade
+  and the scrollbar, where those were (D's placement, the theme's or the
+  scroller's own, and the side it takes in a mirrored window are
+  unchanged), and one over the scroller, with the jump button. A frame of
+  theirs renders that view alone, and the view holding the list is drawn
+  from last frame around it.
+- What the scroller was built with reaches them through the state,
+  written only when it changed, so the view holding the list never reads
+  the chrome's views. That view's render reads nothing of the list's
+  scroll any more. The jump button's view is what records `is_scrolled_up`
+  as shown (above), and it is drawn for that even with the button off.
+- The trap: a scrollbar that sets the list's offset (a thumb dragged, a
+  click on its track) notifies the view it is drawn in, and the fork takes
+  an offset set by code for a scroll of the list only from the view
+  holding the list. With only the scrollbar's view notified, the view
+  holding the list was drawn from last frame around it: on a frame of a
+  drag drawn on its own, the thumb moved and the rows stayed where they
+  were. The scrollbar there scrolls the list through a handle that notes
+  the offset it set, and its view, notified after one, notifies the view
+  holding the list, as the scrollbar did when it was drawn there.
+- An app's `with_jump_button_renderer` is called once a build, so a button
+  it adjusts cannot live in a view that renders on its own: with a
+  renderer, the scroller draws the jump button where it did before, and
+  that button's frames render the view holding the list again, as before.
+  Bisim's desktop app passes none.
 
 K needs Bisim's GPUI fork: `gpui::WheelScrolling` exists only there. Tests:
 `a_notch_glides_the_transcript_under_the_smooth_wheel` (without the global
@@ -283,6 +319,23 @@ is told mid-list; it pins no shape of the glide) and
 the live end, once back at it after a glide and after a touchpad's scroll,
 nothing mid-list, one notification a frame inside the band and none without
 one).
+
+The chrome's tests, under the smooth wheel and drawn as the platform
+delivers frames: `the_chrome_animates_in_views_of_its_own` (Hover mode, a
+notch up from the live end: every frame of the glide after the two that
+promote the list composites it, and on the frames after it, while the
+chrome still comes in, neither the view holding the list nor a row
+renders; before the change no frame composited, and that view and six or
+seven rows rendered on every one),
+`the_scrollbar_stands_on_its_placements_side_in_a_mirrored_window` (the
+theme's placement or the scroller's, in a mirrored window or not, and a
+scroller built again with another placement moving its scrollbar),
+`the_jump_button_jumps_to_the_latest_row` (the built-in button, and one
+with a renderer) and `a_thumb_drag_moves_the_rows_and_ends_a_glide` (the
+thumb follows a glide; dragged during it, on each frame of the drag drawn
+on its own the rows stand where the thumb put them, and the glide ends).
+All but the first pass without the change too; the drag test fails with
+the chrome's views but without the forwarding.
 
 ## Not patched
 
@@ -458,6 +511,11 @@ against the fork at `a3cb6d8`, where Bisim Glide is written but the wheel
 still runs on the curve before it: `gpui-component`'s `theme`, `scroll` and
 `message_scroller` tests pass (128), and clippy as above is clean. They
 have not yet run with Bisim Glide driving the wheel.
+
+With K's chrome in views of its own, run on 2026-12-04 against the fork at
+`3fbcce5`, where Bisim Glide drives the wheel: `gpui-component`'s `theme`,
+`scroll` and `message_scroller` tests pass (132, the chrome's four
+included), and clippy as above is clean.
 
 **H.** `crates/component/src/menu/popup_menu.rs`. Two things a Persian
 context menu showed. A submenu's `anchored` element is placed where it is
