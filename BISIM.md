@@ -505,8 +505,10 @@ filter: 588 tests, the same nine fail, and four list tests of
 (`list_stretches_only_the_distance_past_either_edge`,
 `phaseless_wheel_scrolls_back_right_after_bouncing` and the two
 `trackpad_..._between_frames_does_not_bounce_in_the_middle`). They fail the
-same without K; whether they fail against crates.io GPUI too was not
-checked.
+same without K, and they fail on unpatched `v0.11.0` against crates.io
+`gpui-fast` 0.1.19 too (run on Windows on 2026-12-07, `-- scroll_bounce`, no
+`--config`: 32 pass, these four and the nine's two input scroll bounce tests
+fail), so they are upstream's, not K's or Bisim's GPUI fork's.
 
 With K's tests made independent of the glide's shape, run on 2026-12-04
 against the fork with Bisim Glide written but the wheel still on the curve
