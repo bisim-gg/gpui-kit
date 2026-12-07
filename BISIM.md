@@ -2,8 +2,10 @@
 
 This is GPUI Kit as Bisim (bisim.gg) uses it: upstream's `v0.11.0`, the
 version Bisim's desktop app takes from crates.io, with a few patches on
-branch `bisim`. Nothing here is pushed; `origin` is still
-`longbridge/gpui-kit`, and a GitHub fork waits for the go-ahead.
+branch `bisim`. The fork is public on GitHub at
+[bisim-gg/gpui-kit](https://github.com/bisim-gg/gpui-kit) (`origin`, branch
+`bisim`) and mirrored on Bisim's GitLab; upstream is
+[longbridge/gpui-kit](https://github.com/longbridge/gpui-kit).
 
 ## Why it exists
 
