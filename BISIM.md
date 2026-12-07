@@ -437,7 +437,9 @@ edited correctly.
 
 ## Syncing with a new GPUI Kit release
 
-1. `git fetch origin --tags`.
+1. `git fetch upstream --tags` (`upstream` is longbridge/gpui-kit; in a
+   fresh clone of the fork, add it first with
+   `git remote add upstream https://github.com/longbridge/gpui-kit.git`).
 2. Start the new branch from the release's tag and replay the patches on it:
    `git rebase --onto v<new> v0.11.0 bisim` (or a new branch from the tag
    and `git cherry-pick v0.11.0..bisim`). Each patch is one small commit, and
