@@ -60,7 +60,7 @@ layer, the component layer and a clippy allowance.
 | N | `slider: Draw the track and thumb as Bisim's web app does under an app's glass`, `slider: Draw the web thumb as one disc with its ring as a border`, `slider: Draw nothing under a disabled web slider's thumb` | yes (F's `SurfaceGlass` turns it on) |
 | O | `title_bar: Place what sits under the title bar by the height it was drawn at` | no: could go upstream as it is |
 | P | `menu: Draw a context menu's frame, its rows' corners and its submenus as Bisim's web app does under an app's glass`, `menu: Work out where a submenu opens under an app's glass in a function of its own, and test it` | yes (F's `SurfaceGlass` turns it on) |
-| Q | `menu: Turn a context menu to the pointer's other side as Bisim's web app does under an app's glass` | yes (F's `SurfaceGlass` turns it on) |
+| Q | `menu: Turn a context menu to the pointer's other side as Bisim's web app does under an app's glass`, `menu: Keep a context menu with no room above or below the pointer at the window's foot, as Bisim's web app does under an app's glass (Q, second commit)` | yes (F's `SurfaceGlass` turns it on) |
 
 **A.** `crates/base/src/input/base/element.rs`, `layout_lines`. The textarea
 wraps a paragraph itself and shapes each visual row with `shape_line`. With
@@ -393,20 +393,30 @@ same day, in a window left to right and in one the fork mirrors: 4px past
 the row toward its start and level with it, as the web's.
 
 **Q.** `crates/component/src/menu/context_menu.rs` (`DeferredMenu`,
-`pointer_corner`). The web's `ContextMenu` opens toward the reading
-direction's end and down from the pointer, turns to the pointer's other
-side where that side has no room (above it near the window's foot, toward
-the start near the end edge), and only where neither side has room is it
-kept 8px inside the window. GPUI Kit's slid it along the window's edge
-over the pointer, so a message's menu near the bottom of a chat covered
-the line it was opened on, and a person's menu by the start edge in
-Persian opened away from the pointer. Under the glass the menu hangs from
-the pointer's far corner (GPUI's `anchored().attach`, which turns it per
-axis where that leaves it less outside the window), then keeps 8px from
-the edges as before. Tests:
+`web_menu_top`) and `PopupMenu::drawn_height` in `popup_menu.rs`. The
+web's `ContextMenu` opens toward the reading direction's end and down from
+the pointer, turns to the pointer's other side where that side has no room
+(above it near the window's foot, toward the start near the end edge), and
+keeps 8px inside the window: up and down it goes under the pointer where it
+fits 8px inside, else above it where that fits, else at the window's foot,
+8px inside it and over the pointer. GPUI Kit's slid it along the window's
+edge over the pointer, so a message's menu near the bottom of a chat
+covered the line it was opened on, and a person's menu by the start edge in
+Persian opened away from the pointer. Under the glass the menu's top is the
+web's (`web_menu_top`, from the height the menu was last drawn at: on the
+frame it opens on it is laid out unseen, and shown on the next), and across
+it hangs from the pointer's far side (GPUI's `anchored().attach`, which
+turns it where that leaves it less outside the window), then keeps 8px
+from the edges as before. The first commit turned it up and down with
+`attach` too, so a tall menu opened a little under the window's middle (a
+message's menu in a chat) went up to the window's top, away from the
+pointer, where the web's stays at the foot; the second, from the review of
+2026-12-10, works the top out as the web does. Tests:
 `a_menu_turns_to_the_pointers_other_side_under_an_apps_glass`,
-`a_menu_slides_inside_the_window_without_an_apps_glass` and
-`a_menu_hangs_from_the_pointers_far_corner`.
+`a_menu_slides_inside_the_window_without_an_apps_glass`,
+`a_menu_with_no_room_above_or_below_stays_at_the_windows_foot_under_an_apps_glass`
+and `a_menus_top_is_the_webs` (the first commit's
+`a_menu_hangs_from_the_pointers_far_corner` went with its `pointer_corner`).
 
 Measured beside the web on 2026-12-10 in Bisim's app (profile
 `n5-kitmenus`, 1264 by 792, headless Chrome at the same size): a channel's
@@ -418,7 +428,13 @@ the pointer and a person's menu by the start edge in Persian opening
 toward the end, each where the web's opens. At the review the same day
 (profile `r5-kitmenus`) the same again, with a message's menu by the
 chat's foot and a person's menu by the end edge in English, each turned
-where the web's turns.
+where the web's turns. After Q's second commit, the same day, in Persian,
+dark: a message's menu opened a little under the chat's middle, which the
+first commit had sent up to the window's top, ends at the window's foot
+over the pointer as the web's (its frame's foot at 784 of 792 on both, its
+top 8px lower than the web's for its shorter rows); a message's menu by the
+chat's foot, a person's menu by the start edge and a channel's menu open
+where they did and where the web's do.
 
 **K.** `crates/component/src/message_scroller.rs` (`MessageScrollerState::new`
 and its scroll handler, `set_notify_near_start`, `MessageScroller::render`,
@@ -554,7 +570,10 @@ and Q's three included; P's sixth, from its second commit, passes with the
 other `menu::` tests, 35; Q's turn is seen against the slide GPUI Kit keeps without
 the glass), and `cargo clippy -p gpui-component --features
 gpui-fast,test-support --lib --tests` with the patches is clean. P and Q
-do not touch `gpui-base`.
+do not touch `gpui-base`. With Q's second commit, at the review the same
+day: all 877 pass (Q's two new ones included, its first commit's
+`a_menu_hangs_from_the_pointers_far_corner` gone), and the same clippy run
+is clean.
 
 ## Not patched
 
