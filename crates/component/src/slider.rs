@@ -59,6 +59,14 @@ fn web_thumb_offset(fraction: f32) -> (f32, Pixels) {
     (fraction, -WEB_THUMB * fraction)
 }
 
+/// Bisim: where the web thumb at `fraction` meets the track, from the
+/// track's minimum end, as `web_thumb_offset` gives a place: its start edge
+/// and its end edge.
+fn web_thumb_edges(fraction: f32) -> ((f32, Pixels), (f32, Pixels)) {
+    let (share, back) = web_thumb_offset(fraction);
+    ((share, back), (share, back + WEB_THUMB))
+}
+
 /// Bisim: Tailwind's `shadow-sm` (`0 1px 3px 0` and `0 1px 2px -1px`, black
 /// at 10%), as faint as the thumb is. GPUI blurs by the radius where CSS
 /// blurs by twice it.
@@ -317,6 +325,16 @@ impl RenderOnce for Slider {
         // The keys move the end thumb, so it carries the focus ring.
         let end_ring = ThumbRing::new(entity_id, false, is_focused, ring_color, web, window, cx);
 
+        // Bisim: a disabled slider of the web's is faded as one picture, its
+        // thumb hiding what lies under it. GPUI fades each thing drawn on its
+        // own (as does any fade the app puts round the slider), so the fill
+        // and the track showed through a half thumb. A single value's fill
+        // and track are drawn up to the thumb's edges instead, nothing under
+        // it.
+        let web_cut = web && self.disabled && !is_range && !self.reverse;
+        let ((_, fill_back), (track_share, track_on)) = web_thumb_edges(percentage.end);
+        let pill = cx.theme().radius_full();
+
         // Bisim: the web thumb's ring, in the slider's colour.
         let bar_line = bar_color.as_solid().unwrap_or(cx.theme().slider_bar);
         let ring_past = if web { WEB_THUMB_RING } else { px(0.) };
@@ -461,7 +479,8 @@ impl RenderOnce for Slider {
                                         this.w_full().h(WEB_TRACK)
                                     })
                                     .when(axis.is_vertical(), |this| this.h_full().w(WEB_TRACK))
-                                    .bg(web_track(dark, bar_alpha))
+                                    // Bisim: drawn after the thumb when cut.
+                                    .when(!web_cut, |this| this.bg(web_track(dark, bar_alpha)))
                                 } else {
                                     this.when(axis.is_horizontal(), |this| this.w_full().h_1p5())
                                         .when(axis.is_vertical(), |this| this.h_full().w_1p5())
@@ -473,6 +492,7 @@ impl RenderOnce for Slider {
                             .child(
                                 div()
                                     .absolute()
+                                    .debug_selector(|| "slider-fill".into())
                                     .when(axis.is_horizontal(), |this| {
                                         // The fill runs from the start edge: the right in RTL.
                                         this.h_full().inset_s(bar_start, cx).inset_e(bar_end, cx)
@@ -481,8 +501,41 @@ impl RenderOnce for Slider {
                                         this.w_full().bottom(bar_start).top(bar_end)
                                     })
                                     .bg(bar_color)
-                                    .rounded_full_style(cx),
+                                    .map(|this| {
+                                        if !web_cut {
+                                            return this.rounded_full_style(cx);
+                                        }
+                                        // Bisim: up to the thumb's start edge.
+                                        if axis.is_horizontal() {
+                                            this.me(-fill_back, cx).rounded_s(pill, cx)
+                                        } else {
+                                            this.mt(-fill_back).rounded_b(pill)
+                                        }
+                                    }),
                             )
+                            // Bisim: the track from the thumb's end edge on.
+                            .when(web_cut, |this| {
+                                this.child(
+                                    div()
+                                        .absolute()
+                                        .debug_selector(|| "slider-track-after".into())
+                                        .when(axis.is_horizontal(), |this| {
+                                            this.h_full()
+                                                .inset_s(relative(track_share), cx)
+                                                .ms(track_on, cx)
+                                                .inset_e(px(0.), cx)
+                                                .rounded_e(pill, cx)
+                                        })
+                                        .when(axis.is_vertical(), |this| {
+                                            this.w_full()
+                                                .bottom(relative(track_share))
+                                                .mb(track_on)
+                                                .top_0()
+                                                .rounded_t(pill)
+                                        })
+                                        .bg(web_track(dark, bar_alpha)),
+                                )
+                            })
                             .when_some(start_ring, |this, ring| {
                                 this.child(thumb(percentage.start, true, ring))
                             })
@@ -615,5 +668,49 @@ mod tests {
         assert_eq!(web_track(true, 0.).a, 0.);
         assert_eq!(web_thumb_offset(0.), (0., px(0.)));
         assert_eq!(web_thumb_offset(1.), (1., px(-16.)));
+    }
+
+    /// Bisim: a disabled slider under an app's glass draws nothing under its
+    /// thumb, the fill up to the thumb's start edge and the track from its
+    /// end edge on: the web fades the slider as one picture, GPUI each
+    /// thing on its own, and the fill and the track showed through the half
+    /// thumb. An enabled one draws its fill to the value, under the thumb.
+    #[gpui::test]
+    fn a_disabled_slider_draws_nothing_under_its_thumb_under_an_apps_glass(
+        cx: &mut TestAppContext,
+    ) {
+        cx.update(|cx| {
+            crate::theme::init(cx);
+            cx.set_global(crate::SurfaceGlass {
+                glass: gpui::Glass::default(),
+                tint: gpui::transparent_black(),
+            });
+        });
+        let near = |a: Pixels, b: Pixels| (f32::from(a) - f32::from(b)).abs() < 0.01;
+        for disabled in [true, false] {
+            let state = cx.new(|_| SliderState::new().default_value(60.));
+            let (_, cx) = cx.add_window_view(move |_, _| Harness { state, disabled });
+            let thumb = cx.update(|window, cx| {
+                window.draw(cx).clear(cx);
+                let id = ElementId::from(("slider-thumb", 0u32));
+                gpui_base::test_support::find_all(window, &[], &id)
+                    .first()
+                    .expect("the thumb")
+                    .bounds()
+            });
+            let fill = cx.debug_bounds("slider-fill").expect("the fill");
+            let after = cx.debug_bounds("slider-track-after");
+            assert!(near(fill.left(), px(0.)), "{fill:?}");
+            if disabled {
+                assert!(near(fill.right(), thumb.left()), "{fill:?} {thumb:?}");
+                let after = after.expect("the track after the thumb");
+                assert!(near(after.left(), thumb.right()), "{after:?} {thumb:?}");
+                assert!(near(after.right(), px(100.)), "{after:?}");
+            } else {
+                assert!(near(fill.right(), px(60.)), "{fill:?}");
+                assert!(thumb.left() < fill.right());
+                assert_eq!(after, None);
+            }
+        }
     }
 }
