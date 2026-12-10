@@ -57,7 +57,7 @@ layer, the component layer and a clippy allowance.
 | K | `message_scroller: Let the list glide the fork's smooth wheel, and notify the state only for what it shows`, `message_scroller: Draw the scrollbar, the jump button and the bottom fade in views of their own` | yes |
 | L | `menu: Draw rows and separators as Bisim's web app does under an app's glass` | yes (F's `SurfaceGlass` turns it on) |
 | M | `button: Dim a disabled button to half as Bisim's web app does under an app's glass`, `button: Draw a disabled button's label as the web's faded one` | yes (F's `SurfaceGlass` turns it on) |
-| N | `slider: Draw the track and thumb as Bisim's web app does under an app's glass` | yes (F's `SurfaceGlass` turns it on) |
+| N | `slider: Draw the track and thumb as Bisim's web app does under an app's glass`, `slider: Draw the web thumb as one disc with its ring as a border` | yes (F's `SurfaceGlass` turns it on) |
 | O | `title_bar: Place what sits under the title bar by the height it was drawn at` | no: could go upstream as it is |
 
 **A.** `crates/base/src/input/base/element.rs`, `layout_lines`. The textarea
@@ -307,11 +307,27 @@ track at either end), its hover ring 3px at half the theme's ring, and a
 disabled slider had no thumb. Under the glass the slider is the web's, its
 colours still the theme's `slider.background` and `slider.thumb.background`
 (Bisim's app sets them to the web's `primary-ink` and page colour). The
+thumb is one disc with its ring as a border (the second commit): drawn as a
+disc in the ring's colour with a smaller one inside, a dimmed thumb's inner
+disc took the ring's colour from under it (GPUI fades each thing drawn in a
+dimmed element on its own, the browser the whole thumb at once), 53,62,36
+against the web's 21,23,28 in Bisim's muted Notifications volume, 26,28,32
+now. The ring the pointer lights stands outside that border, as `ring-4`
+does: an absolute child is placed inside its parent's border. The
 track and the thumb's shadow are as faint as those two colours are: an app
 that draws a slider see-through over a bar of its own (Bisim's voice
 activity threshold) sees no track or shadow come back. Tests:
 `the_thumb_stays_inside_the_track_under_an_apps_glass` and
 `the_webs_track_is_overlay_5_as_faint_as_the_sliders_colour`.
+
+Measured beside the web on 2026-12-10 in Bisim's app (profile
+`n3-kitlook`): the server menu in Persian, dark and light, and in English,
+light, rows 32 px apart and separators 9 px from row to row on both sides;
+a channel's menu in Persian, dark, and English, light; Change Password's
+disabled button in Persian, dark and light; the volumes' sliders in Persian,
+dark and light, every edge within a pixel, and the release delay in
+Persian, dark, growing from the right as the web's; the muted Notifications
+volume and the pointer's ring on a volume in Persian, dark.
 
 **O.** `crates/component/src/title_bar.rs` (`DrawnTitleBars`,
 `drawn_height`, `under_drawn_bar`), `dialog/dialog.rs`, `sheet.rs`,
@@ -438,6 +454,19 @@ thumb follows a glide; dragged during it, on each frame of the drag drawn
 on its own the rows stand where the thumb put them, and the glide ends).
 All but the first pass without the change too; the drag test fails with
 the chrome's views but without the forwarding.
+
+With L to O and J's second commit, run on Windows on 2026-12-10 against
+the fork at `ed3d133`: `gpui-component`'s `menu::`, `slider`, `button`,
+`title_bar`, `dialog`, `theme`, `scroll` and `message_scroller` tests pass
+(262, the eight new ones included); `gpui-base` with the filter of
+"Testing against Bisim's GPUI fork" and `slider` added gives 588 tests with
+the same nine failing and nothing else (J's new test passes, and fails
+without its change: Right gave 45 for 55 in a part kept left to right).
+`cargo clippy -p gpui-component --features gpui-fast,test-support --lib
+--tests` with the patches is clean, and so is `-p gpui-base --lib`;
+`-p gpui-base --lib --tests` stops at two redundant clones in upstream's
+test code (`resizable/mod.rs:817`, `text/inline.rs:2171`), which none of
+these touch.
 
 ## Not patched
 
