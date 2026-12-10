@@ -320,10 +320,14 @@ impl RenderOnce for Slider {
             .read(cx)
             .clone();
         let is_focused = focus_handle.is_focused(window);
+        // Bisim: the web rings a focused thumb only after the keys
+        // (`focus-visible`): Radix focuses it from the pointer too, with
+        // `focusVisible` off, so after a press or a drag no ring stays.
+        let ring_focused = is_focused && (!web || window.last_input_was_keyboard());
         let start_ring =
             is_range.then(|| ThumbRing::new(entity_id, true, false, ring_color, web, window, cx));
         // The keys move the end thumb, so it carries the focus ring.
-        let end_ring = ThumbRing::new(entity_id, false, is_focused, ring_color, web, window, cx);
+        let end_ring = ThumbRing::new(entity_id, false, ring_focused, ring_color, web, window, cx);
 
         // Bisim: a disabled slider of the web's is faded as one picture, its
         // thumb hiding what lies under it. GPUI fades each thing drawn on its
@@ -403,6 +407,9 @@ impl RenderOnce for Slider {
                         // absolute child is placed inside.
                         .child(
                             div()
+                                .debug_selector(move || {
+                                    if start { "slider-start-ring" } else { "slider-end-ring" }.into()
+                                })
                                 .flex_none()
                                 .absolute()
                                 .top(-ring.width - ring_past)
@@ -668,6 +675,64 @@ mod tests {
         assert_eq!(web_track(true, 0.).a, 0.);
         assert_eq!(web_thumb_offset(0.), (0., px(0.)));
         assert_eq!(web_thumb_offset(1.), (1., px(-16.)));
+    }
+
+    /// Bisim: under an app's glass the end thumb's ring is the web's: none
+    /// after a press on the track once the pointer is off the thumb (Radix
+    /// focuses the thumb from the pointer without `focus-visible`), and the
+    /// focus ring, 4px at 40%, once the keys move it. GPUI Kit's own rings
+    /// a focused thumb however it was focused.
+    #[gpui::test]
+    fn the_focus_ring_comes_from_the_keys_not_a_press_under_an_apps_glass(
+        cx: &mut TestAppContext,
+    ) {
+        cx.update(|cx| {
+            crate::theme::init(cx);
+            cx.set_reduce_motion(true);
+        });
+        let ring = |cx: &mut gpui::VisualTestContext| {
+            cx.update(|window, cx| {
+                window.draw(cx).clear(cx);
+            });
+            cx.debug_bounds("slider-end-ring").expect("the end ring")
+        };
+        for web in [false, true] {
+            if web {
+                cx.update(|cx| {
+                    cx.set_global(crate::SurfaceGlass {
+                        glass: gpui::Glass::default(),
+                        tint: gpui::transparent_black(),
+                    })
+                });
+            }
+            let state = cx.new(|_| SliderState::new().default_value(20.));
+            let (_, cx) = cx.add_window_view(move |_, _| Harness {
+                state,
+                disabled: false,
+            });
+            cx.update(|window, cx| window.draw(cx).clear(cx));
+            let resting = ring(cx);
+            // A press on the track away from the thumb moves it there and
+            // focuses the slider; the pointer stays off the thumb.
+            cx.simulate_click(point(px(80.), px(12.)), Modifiers::default());
+            cx.simulate_mouse_move(point(px(10.), px(40.)), None, Modifiers::default());
+            let after_press = ring(cx);
+            if web {
+                assert_eq!(after_press.size, resting.size, "no ring after a press");
+            } else {
+                assert!(after_press.size.width > resting.size.width, "GPUI Kit's own rings it");
+            }
+            // A key moves it: the focus ring.
+            cx.simulate_keystrokes("right");
+            let after_key = ring(cx);
+            assert!(
+                after_key.size.width > resting.size.width,
+                "the keys ring it: {after_key:?} against {resting:?}"
+            );
+            if web {
+                assert_eq!(after_key.size.width - resting.size.width, px(8.), "4px a side");
+            }
+        }
     }
 
     /// Bisim: a disabled slider under an app's glass draws nothing under its

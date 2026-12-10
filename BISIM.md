@@ -57,7 +57,7 @@ layer, the component layer and a clippy allowance.
 | K | `message_scroller: Let the list glide the fork's smooth wheel, and notify the state only for what it shows`, `message_scroller: Draw the scrollbar, the jump button and the bottom fade in views of their own` | yes |
 | L | `menu: Draw rows and separators as Bisim's web app does under an app's glass` | yes (F's `SurfaceGlass` turns it on) |
 | M | `button: Dim a disabled button to half as Bisim's web app does under an app's glass`, `button: Draw a disabled button's label as the web's faded one` | yes (F's `SurfaceGlass` turns it on) |
-| N | `slider: Draw the track and thumb as Bisim's web app does under an app's glass`, `slider: Draw the web thumb as one disc with its ring as a border`, `slider: Draw nothing under a disabled web slider's thumb` | yes (F's `SurfaceGlass` turns it on) |
+| N | `slider: Draw the track and thumb as Bisim's web app does under an app's glass`, `slider: Draw the web thumb as one disc with its ring as a border`, `slider: Draw nothing under a disabled web slider's thumb`, `slider: Ring a web slider's thumb for the keys, not after a press` | yes (F's `SurfaceGlass` turns it on) |
 | O | `title_bar: Place what sits under the title bar by the height it was drawn at` | no: could go upstream as it is |
 
 **A.** `crates/base/src/input/base/element.rs`, `layout_lines`. The textarea
@@ -327,10 +327,24 @@ Notifications volume at 61 showed 52,62,36 on the thumb's fill side and
 25,27,32 on its track side where the web's is 21,23,28 across, and is
 21,23,27 across now, its fill 58,69,36 as the web's (63,75,42 over the
 track before). A range or a reversed fill, which the app has none of
-disabled, is still drawn whole under its thumbs. Tests:
+disabled, is still drawn whole under its thumbs. The focus ring comes from
+the keys only (the fourth commit, from a review of 2026-12-10): the web's
+`focus-visible` ring is not drawn after a pointer press, since Radix
+focuses the thumb from the pointer with `focusVisible` off, but GPUI Kit
+rang the focused end thumb however it was focused, and a press on the
+track focuses the slider (`track_focus`), so after a click on Bisim's
+volume track the 4px ring at 40% stayed on the thumb once the pointer had
+left it, until the focus moved. Under the glass the end thumb now takes
+the focus ring only while the last input was the keyboard
+(`Window::last_input_was_keyboard`, as `speech/button.rs` does), and
+hover and a press still light its 20% ring; GPUI Kit's own look keeps
+ringing a focused thumb. One difference stays: GPUI calls any mouse move
+pointer input, so a thumb focused from the keys loses its ring when the
+pointer moves, where the browser keeps it. Tests:
 `the_thumb_stays_inside_the_track_under_an_apps_glass`,
-`the_webs_track_is_overlay_5_as_faint_as_the_sliders_colour` and
-`a_disabled_slider_draws_nothing_under_its_thumb_under_an_apps_glass`.
+`the_webs_track_is_overlay_5_as_faint_as_the_sliders_colour`,
+`a_disabled_slider_draws_nothing_under_its_thumb_under_an_apps_glass` and
+`the_focus_ring_comes_from_the_keys_not_a_press_under_an_apps_glass`.
 
 Measured beside the web on 2026-12-10 in Bisim's app (profile
 `n3-kitlook`): the server menu in Persian, dark and light, and in English,
