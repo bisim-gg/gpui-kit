@@ -317,6 +317,9 @@ impl RenderOnce for Slider {
         // The keys move the end thumb, so it carries the focus ring.
         let end_ring = ThumbRing::new(entity_id, false, is_focused, ring_color, web, window, cx);
 
+        // Bisim: the web thumb's ring, in the slider's colour.
+        let bar_line = bar_color.as_solid().unwrap_or(cx.theme().slider_bar);
+        let ring_past = if web { WEB_THUMB_RING } else { px(0.) };
         let thumb = |fraction: f32, start: bool, ring: ThumbRing| {
             // Bisim: inside the track, as the web's, under an app's glass.
             let (position, back) = if web {
@@ -345,10 +348,15 @@ impl RenderOnce for Slider {
                         .rounded_full_style(cx)
                         .map(|this| {
                             if web {
+                                // One disc with its ring as a border, not a
+                                // disc in a disc: dimmed, GPUI fades each
+                                // thing drawn on its own, and the inner disc
+                                // took the ring's colour from under it.
                                 let thumb_alpha = thumb_bg.as_solid().map_or(1., |color| color.a);
-                                this.bg(bar_color)
+                                this.bg(thumb_bg)
                                     .size(WEB_THUMB)
-                                    .p(WEB_THUMB_RING)
+                                    .border(WEB_THUMB_RING)
+                                    .border_color(bar_line)
                                     .shadow(web_thumb_shadow(thumb_alpha))
                             } else {
                                 this.bg(bar_color.opacity(0.5)).size_4().p(px(1.))
@@ -373,25 +381,29 @@ impl RenderOnce for Slider {
                         .on_mouse_up_out(MouseButton::Left, ring.press_listener(false))
                         // The ring grows outward from the thumb's edge: inset by
                         // its own width so its inner edge sits flush against it.
+                        // Bisim: and by the web thumb's border, which an
+                        // absolute child is placed inside.
                         .child(
                             div()
                                 .flex_none()
                                 .absolute()
-                                .top(-ring.width)
-                                .left(-ring.width)
-                                .right(-ring.width)
-                                .bottom(-ring.width)
+                                .top(-ring.width - ring_past)
+                                .left(-ring.width - ring_past)
+                                .right(-ring.width - ring_past)
+                                .bottom(-ring.width - ring_past)
                                 .rounded_full_style(cx)
                                 .border(ring.width)
                                 .border_color(ring.color),
                         )
-                        .child(
-                            div()
-                                .flex_shrink_0()
-                                .size_full()
-                                .rounded_full_style(cx)
-                                .bg(thumb_bg),
-                        )
+                        .when(!web, |this| {
+                            this.child(
+                                div()
+                                    .flex_shrink_0()
+                                    .size_full()
+                                    .rounded_full_style(cx)
+                                    .bg(thumb_bg),
+                            )
+                        })
                 })
         };
 
