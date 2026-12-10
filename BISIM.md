@@ -387,9 +387,10 @@ stays 4px. Tests: `a_context_menus_rows_are_inside_the_webs_6px_under_an_apps_gl
 `a_context_menus_submenus_are_drawn_as_it_is`,
 `a_submenu_wired_in_at_render_is_drawn_as_its_context_menu` and (the
 second commit, `web_submenu_offsets`)
-`a_submenu_opens_4px_past_its_row_under_an_apps_glass`. Only the side a
-submenu opens on first was seen running; the side it turns to, and the
-two of a window the fork mirrors, are worked out and unit tested.
+`a_submenu_opens_4px_past_its_row_under_an_apps_glass`. The side a
+submenu turns to near the window's edge was seen running at the review the
+same day, in a window left to right and in one the fork mirrors: 4px past
+the row toward its start and level with it, as the web's.
 
 **Q.** `crates/component/src/menu/context_menu.rs` (`DeferredMenu`,
 `pointer_corner`). The web's `ContextMenu` opens toward the reading
@@ -414,7 +415,10 @@ frame's outside edge as the web's, and its Notification Settings submenu
 4px past the row's end and level with it on both sides; the server menu,
 4px inside as the web's; a message's menu by the chat's foot opening above
 the pointer and a person's menu by the start edge in Persian opening
-toward the end, each where the web's opens.
+toward the end, each where the web's opens. At the review the same day
+(profile `r5-kitmenus`) the same again, with a message's menu by the
+chat's foot and a person's menu by the end edge in English, each turned
+where the web's turns.
 
 **K.** `crates/component/src/message_scroller.rs` (`MessageScrollerState::new`
 and its scroll handler, `set_notify_near_start`, `MessageScroller::render`,
