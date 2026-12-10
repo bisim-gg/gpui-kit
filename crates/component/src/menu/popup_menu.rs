@@ -7,8 +7,7 @@ use crate::{ActiveTheme, ElementExt, Icon, IconName, Sizable as _, h_flex, v_fle
 use crate::{Side, Size, kbd::Kbd};
 use gpui::{
     Action, Anchor, AnyElement, App, AppContext, Bounds, Context, DismissEvent, Edges, Entity,
-    EntityId,
-    EventEmitter, FocusHandle, Focusable, InteractiveElement, IntoElement, KeyBinding,
+    EntityId, EventEmitter, FocusHandle, Focusable, InteractiveElement, IntoElement, KeyBinding,
     ParentElement, Pixels, Rems, Render, Role, ScrollHandle, SharedString,
     StatefulInteractiveElement, Styled, WeakEntity, Window, anchored, deferred, div,
     prelude::FluentBuilder, px, rems,
@@ -24,6 +23,17 @@ const CONTEXT: &str = "PopupMenu";
 /// How many frames a newly opened scrollable menu waits for its items to be
 /// measured before it gives up scrolling to the checked item.
 const SCROLL_TO_CHECKED_FRAMES: u8 = 4;
+
+/// Bisim: a menu as Bisim's web app draws one (shadcn/ui on Tailwind CSS),
+/// where the app floats GPUI Kit in its own glass (`styled::web_look`): the
+/// rows inside `p-1` and touching, each `px-2.5`, a separator `mx-1 my-1
+/// h-px` in the border colour, in CSS pixels. GPUI Kit's own rows stand
+/// 0.125rem apart inside 0.25rem, 0.5rem from their sides, and its separator
+/// is a 2px line across the whole menu.
+const WEB_ITEMS_PADDING: Pixels = px(4.);
+const WEB_ITEM_PADDING_X: Pixels = px(10.);
+const WEB_SEPARATOR_INSET: Pixels = px(4.);
+const WEB_SEPARATOR_HEIGHT: Pixels = px(1.);
 
 pub fn init(cx: &mut App) {
     cx.bind_keys([
@@ -1401,7 +1411,14 @@ impl PopupMenu {
             .relative()
             .text_sm()
             .py_0()
-            .px(INNER_PADDING)
+            // Bisim: the web's sides under an app's glass.
+            .map(|this| {
+                if options.web_look {
+                    this.px(WEB_ITEM_PADDING_X)
+                } else {
+                    this.px(INNER_PADDING)
+                }
+            })
             .rounded(radius)
             .items_center()
             .selected(selected)
@@ -1435,6 +1452,14 @@ impl PopupMenu {
             );
 
         match item {
+            // Bisim: the web's separator under an app's glass.
+            PopupMenuItem::Separator if options.web_look => this
+                .h(WEB_SEPARATOR_HEIGHT)
+                .p_0()
+                .my(WEB_SEPARATOR_INSET)
+                .mx(WEB_SEPARATOR_INSET)
+                .bg(cx.theme().border)
+                .disabled(true),
             PopupMenuItem::Separator => this
                 .h_auto()
                 .p_0()
@@ -1601,7 +1626,15 @@ impl PopupMenu {
                                         .test_support()
                                         .occlude()
                                         .when(is_bottom_pos, |this| this.bottom_0())
-                                        .when(!is_bottom_pos, |this| this.top_neg_1())
+                                        .when(!is_bottom_pos, |this| {
+                                            // Bisim: its first row level with
+                                            // this one, past the web's padding.
+                                            if options.web_look {
+                                                this.top(-WEB_ITEMS_PADDING)
+                                            } else {
+                                                this.top_neg_1()
+                                            }
+                                        })
                                         .left(left)
                                         .child(menu.clone()),
                                 )
@@ -1641,6 +1674,8 @@ struct RenderOptions {
     has_left_icon: bool,
     check_side: Side,
     radius: Pixels,
+    /// Bisim: rows and separators as the web's (`WEB_ITEMS_PADDING`).
+    web_look: bool,
 }
 
 impl Render for PopupMenu {
@@ -1684,6 +1719,7 @@ impl Render for PopupMenu {
             has_left_icon,
             check_side: self.check_side,
             radius: cx.theme().radius.min(px(8.)),
+            web_look: crate::styled::web_look(cx),
         };
 
         v_flex()
@@ -1706,8 +1742,15 @@ impl Render for PopupMenu {
             .child(
                 v_flex()
                     .id("items")
-                    .p_1()
-                    .gap_y_0p5()
+                    // Bisim: rows that touch, inside the web's padding, under
+                    // an app's glass.
+                    .map(|this| {
+                        if options.web_look {
+                            this.p(WEB_ITEMS_PADDING)
+                        } else {
+                            this.p_1().gap_y_0p5()
+                        }
+                    })
                     .min_w(rems(8.))
                     .when_some(self.min_width, |this, min_width| this.min_w(min_width))
                     .map(|this| match self.max_width {
@@ -1839,5 +1882,57 @@ mod tests {
         menu.read_with(cx, |menu, _| {
             assert_eq!(menu.scroll_handle.max_offset(), gpui::Point::default());
         });
+    }
+
+    /// Bisim: a menu of three rows of 32px with a separator after the
+    /// second, rendered alone in a window; the rows' tops.
+    fn row_tops(cx: &mut gpui::TestAppContext, glass: bool) -> [gpui::Bounds<Pixels>; 3] {
+        cx.update(crate::init);
+        if glass {
+            cx.update(|cx| {
+                cx.set_global(crate::SurfaceGlass {
+                    glass: gpui::Glass::default(),
+                    tint: gpui::transparent_black(),
+                })
+            });
+        }
+        let row = |name: &'static str| {
+            PopupMenuItem::element(move |_, _| {
+                div()
+                    .debug_selector(move || name.into())
+                    .w(px(100.))
+                    .h(px(32.))
+            })
+        };
+        let (_menu, cx) = cx.add_window_view(move |_, cx| {
+            PopupMenu::new(cx)
+                .item(row("row-one"))
+                .item(row("row-two"))
+                .separator()
+                .item(row("row-three"))
+        });
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        ["row-one", "row-two", "row-three"].map(|name| cx.debug_bounds(name).unwrap())
+    }
+
+    /// Bisim: under an app's glass the rows are the web's: they touch,
+    /// inside 4px, each 10px from its sides, and a separator is a 1px line
+    /// with 4px above and below it. GPUI Kit's own stand 2px apart.
+    #[gpui::test]
+    fn rows_and_separators_are_the_webs_under_an_apps_glass(cx: &mut gpui::TestAppContext) {
+        let [one, two, three] = row_tops(cx, true);
+        assert_eq!(one.origin, gpui::point(px(4. + 10.), px(4.)));
+        assert_eq!(two.top() - one.bottom(), px(0.));
+        assert_eq!(three.top() - two.bottom(), px(4. + 1. + 4.));
+    }
+
+    #[gpui::test]
+    fn rows_keep_gpui_kits_own_look_without_an_apps_glass(cx: &mut gpui::TestAppContext) {
+        let [one, two, three] = row_tops(cx, false);
+        // 0.25rem round the rows, 0.5rem from their sides, 0.125rem between
+        // them, and a 2px separator with 0.125rem above and below it.
+        assert_eq!(one.origin, gpui::point(px(4. + 8.), px(4.)));
+        assert_eq!(two.top() - one.bottom(), px(2.));
+        assert_eq!(three.top() - two.bottom(), px(2. + 2. + 2. + 2. + 2.));
     }
 }
