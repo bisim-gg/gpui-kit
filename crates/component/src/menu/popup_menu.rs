@@ -34,6 +34,47 @@ const WEB_ITEMS_PADDING: Pixels = px(4.);
 const WEB_ITEM_PADDING_X: Pixels = px(10.);
 const WEB_SEPARATOR_INSET: Pixels = px(4.);
 const WEB_SEPARATOR_HEIGHT: Pixels = px(1.);
+/// Bisim: the web's `ContextMenu` (a right click's menu, and a button's)
+/// keeps `p-1.5` round its rows; its server menu and `Select` list keep
+/// `WEB_ITEMS_PADDING`.
+const WEB_CONTEXT_MENU_PADDING: Pixels = px(6.);
+/// Bisim: how far past the open row's edge the web's `ContextMenu` opens a
+/// submenu (`row.right + 4`, `row.left - 4` right to left).
+const WEB_SUBMENU_GAP: Pixels = px(4.);
+
+/// Bisim: the padding round a menu's rows and its corners, as the web draws
+/// the menu under an app's glass: its `ContextMenu`'s for a menu GPUI Kit's
+/// `ContextMenu` opened and the submenus under it, its server menu's and
+/// `Select`'s for any other (a dropdown's). The corners are the web's
+/// Tailwind ones on the theme's radius, as the web's are on its `--radius`:
+/// `rounded-xl` (the radius and 4px) for a `ContextMenu`, `rounded-lg` (the
+/// radius) for the others, and `rounded-md` (the radius less 2px) for a row.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct WebFrame {
+    padding: Pixels,
+    radius: Pixels,
+}
+
+impl WebFrame {
+    fn of(context_menu: bool, theme_radius: Pixels) -> Self {
+        if context_menu {
+            Self {
+                padding: WEB_CONTEXT_MENU_PADDING,
+                radius: theme_radius + px(4.),
+            }
+        } else {
+            Self {
+                padding: WEB_ITEMS_PADDING,
+                radius: theme_radius,
+            }
+        }
+    }
+
+    /// A row's corners.
+    fn row_radius(theme_radius: Pixels) -> Pixels {
+        (theme_radius - px(2.)).max(Pixels::ZERO)
+    }
+}
 
 pub fn init(cx: &mut App) {
     cx.bind_keys([
@@ -358,6 +399,11 @@ pub struct PopupMenu {
     /// reaches it, while the scroll offset is still baked into its anchor.
     priority: usize,
 
+    /// Bisim: opened by [`super::ContextMenu`], or a submenu of a menu that
+    /// was; under an app's glass it is then drawn as the web's
+    /// `ContextMenu` (`WebFrame`).
+    pub(crate) context_menu: bool,
+
     _subscriptions: Vec<Subscription>,
 }
 
@@ -386,6 +432,7 @@ impl PopupMenu {
             submenu_placement: (Anchor::TopLeft, Pixels::ZERO),
             submenu_rows: HashMap::default(),
             priority: gpui_base::POPUP_PRIORITY,
+            context_menu: false,
             _subscriptions: vec![],
         }
     }
@@ -457,6 +504,27 @@ impl PopupMenu {
             if let PopupMenuItem::Submenu { menu, .. } = item {
                 menu.update(cx, |menu, cx| {
                     menu.set_trigger_focus(handle.clone(), cx);
+                });
+            }
+        }
+    }
+
+    /// Bisim: the height this menu was last drawn at, none before it was
+    /// first drawn (where [`super::ContextMenu`] places it under an app's
+    /// glass).
+    pub(crate) fn drawn_height(&self) -> Option<Pixels> {
+        Some(self.bounds.size.height).filter(|height| *height > Pixels::ZERO)
+    }
+
+    /// Bisim: note that [`super::ContextMenu`] opened this menu, for it and
+    /// its submenus (`WebFrame`).
+    pub(crate) fn set_context_menu(&mut self, context_menu: bool, cx: &mut Context<Self>) {
+        self.context_menu = context_menu;
+
+        for item in &self.menu_items {
+            if let PopupMenuItem::Submenu { menu, .. } = item {
+                menu.update(cx, |menu, cx| {
+                    menu.set_context_menu(context_menu, cx);
                 });
             }
         }
@@ -1341,13 +1409,25 @@ impl PopupMenu {
         } else {
             bounds.right() + submenu_width > window.viewport_size().width
         };
-        let (anchor, left) = if open_left {
-            (Anchor::TopRight, -rems(1.).to_pixels(rem_size))
-        } else {
-            (
-                Anchor::TopLeft,
+        // The offsets from where the submenu's `anchored` element is laid
+        // out, the start of the open row's content: toward the end (its
+        // left edge) and toward the start (its right edge).
+        let (to_end, to_start) = match crate::styled::web_look(cx) {
+            // Bisim: under an app's glass, `WEB_SUBMENU_GAP` past the row's
+            // edge, as the web's `ContextMenu` opens one.
+            true => web_submenu_offsets(
+                bounds.size.width,
+                WebFrame::of(self.context_menu, cx.theme().radius).padding,
+            ),
+            false => (
                 bounds.size.width - rems(0.5).to_pixels(rem_size),
-            )
+                -rems(1.).to_pixels(rem_size),
+            ),
+        };
+        let (anchor, left) = if open_left {
+            (Anchor::TopRight, to_start)
+        } else {
+            (Anchor::TopLeft, to_end)
         };
 
         let is_bottom_pos = bounds.origin.y + bounds.size.height > window.bounds().size.height;
@@ -1368,15 +1448,9 @@ impl PopupMenu {
         self.submenu_placement = if !mirrored {
             self.submenu_anchor
         } else if open_left {
-            (
-                vertical(Anchor::TopLeft),
-                bounds.size.width - rems(0.5).to_pixels(rem_size),
-            )
+            (vertical(Anchor::TopLeft), to_end)
         } else {
-            (
-                vertical(Anchor::TopLeft),
-                -(submenu_width + rems(1.).to_pixels(rem_size)),
-            )
+            (vertical(Anchor::TopLeft), to_start - submenu_width)
         };
     }
 
@@ -1629,10 +1703,9 @@ impl PopupMenu {
                                         .when(!is_bottom_pos, |this| {
                                             // Bisim: its first row level with
                                             // this one, past the web's padding.
-                                            if options.web_look {
-                                                this.top(-WEB_ITEMS_PADDING)
-                                            } else {
-                                                this.top_neg_1()
+                                            match options.web_frame {
+                                                Some(frame) => this.top(-frame.padding),
+                                                None => this.top_neg_1(),
                                             }
                                         })
                                         .left(left)
@@ -1645,6 +1718,18 @@ impl PopupMenu {
                 }),
         }
     }
+}
+
+/// Bisim: where a submenu opens under an app's glass, from the start of the
+/// open row's content, where its `anchored` element is laid out (the menu's
+/// `padding`, then the row's own side): its left edge toward the end, and its
+/// right edge toward the start, `WEB_SUBMENU_GAP` past the row's edge.
+fn web_submenu_offsets(menu_width: Pixels, padding: Pixels) -> (Pixels, Pixels) {
+    let content_start = padding + WEB_ITEM_PADDING_X;
+    (
+        menu_width - padding - content_start + WEB_SUBMENU_GAP,
+        -(WEB_ITEM_PADDING_X + WEB_SUBMENU_GAP),
+    )
 }
 
 /// Bisim: whether Bisim's GPUI fork lays this window out right to left,
@@ -1676,6 +1761,8 @@ struct RenderOptions {
     radius: Pixels,
     /// Bisim: rows and separators as the web's (`WEB_ITEMS_PADDING`).
     web_look: bool,
+    /// Bisim: the web's padding and corners, under an app's glass.
+    web_frame: Option<WebFrame>,
 }
 
 impl Render for PopupMenu {
@@ -1689,6 +1776,7 @@ impl Render for PopupMenu {
         // navigation treat them the same as `submenu()`-built children.
         let parent = cx.entity().downgrade();
         let parent_priority = self.priority;
+        let context_menu = self.context_menu;
         for item in &self.menu_items {
             if let PopupMenuItem::Submenu { menu, .. } = item {
                 if menu.read(cx).parent_menu.is_none() {
@@ -1696,6 +1784,10 @@ impl Render for PopupMenu {
                         menu.parent_menu = Some(parent.clone());
                         menu.priority = parent_priority + 1;
                     });
+                }
+                // Bisim: drawn as the menu it opens from (`WebFrame`).
+                if menu.read(cx).context_menu != context_menu {
+                    menu.update(cx, |menu, _| menu.context_menu = context_menu);
                 }
             }
         }
@@ -1715,11 +1807,19 @@ impl Render for PopupMenu {
             .iter()
             .any(|item| item.has_left_icon(self.check_side));
 
+        let web_look = crate::styled::web_look(cx);
+        let theme_radius = cx.theme().radius;
         let options = RenderOptions {
             has_left_icon,
             check_side: self.check_side,
-            radius: cx.theme().radius.min(px(8.)),
-            web_look: crate::styled::web_look(cx),
+            // Bisim: the web's row corners under an app's glass.
+            radius: if web_look {
+                WebFrame::row_radius(theme_radius)
+            } else {
+                theme_radius.min(px(8.))
+            },
+            web_look,
+            web_frame: web_look.then(|| WebFrame::of(self.context_menu, theme_radius)),
         };
 
         v_flex()
@@ -1736,6 +1836,8 @@ impl Render for PopupMenu {
             .on_action(cx.listener(Self::dismiss))
             .on_mouse_down_out(cx.listener(Self::on_mouse_down_out))
             .popover_style(cx)
+            // Bisim: the web's corners under an app's glass.
+            .when_some(options.web_frame, |this, frame| this.rounded(frame.radius))
             .text_color(cx.theme().popover_foreground)
             .relative()
             .occlude()
@@ -1744,12 +1846,9 @@ impl Render for PopupMenu {
                     .id("items")
                     // Bisim: rows that touch, inside the web's padding, under
                     // an app's glass.
-                    .map(|this| {
-                        if options.web_look {
-                            this.p(WEB_ITEMS_PADDING)
-                        } else {
-                            this.p_1().gap_y_0p5()
-                        }
+                    .map(|this| match options.web_frame {
+                        Some(frame) => this.p(frame.padding),
+                        None => this.p_1().gap_y_0p5(),
                     })
                     .min_w(rems(8.))
                     .when_some(self.min_width, |this, min_width| this.min_w(min_width))
@@ -1887,6 +1986,16 @@ mod tests {
     /// Bisim: a menu of three rows of 32px with a separator after the
     /// second, rendered alone in a window; the rows' tops.
     fn row_tops(cx: &mut gpui::TestAppContext, glass: bool) -> [gpui::Bounds<Pixels>; 3] {
+        menu_rows(cx, glass, false)
+    }
+
+    /// Bisim: [`row_tops`] for a menu GPUI Kit's `ContextMenu` opened, or
+    /// any other.
+    fn menu_rows(
+        cx: &mut gpui::TestAppContext,
+        glass: bool,
+        context_menu: bool,
+    ) -> [gpui::Bounds<Pixels>; 3] {
         cx.update(crate::init);
         if glass {
             cx.update(|cx| {
@@ -1905,11 +2014,13 @@ mod tests {
             })
         };
         let (_menu, cx) = cx.add_window_view(move |_, cx| {
-            PopupMenu::new(cx)
+            let mut menu = PopupMenu::new(cx)
                 .item(row("row-one"))
                 .item(row("row-two"))
                 .separator()
-                .item(row("row-three"))
+                .item(row("row-three"));
+            menu.context_menu = context_menu;
+            menu
         });
         cx.update(|window, cx| window.draw(cx).clear(cx));
         ["row-one", "row-two", "row-three"].map(|name| cx.debug_bounds(name).unwrap())
@@ -1934,5 +2045,108 @@ mod tests {
         assert_eq!(one.origin, gpui::point(px(4. + 8.), px(4.)));
         assert_eq!(two.top() - one.bottom(), px(2.));
         assert_eq!(three.top() - two.bottom(), px(2. + 2. + 2. + 2. + 2.));
+    }
+
+    /// Bisim: a menu GPUI Kit's `ContextMenu` opened is the web's
+    /// `ContextMenu` under an app's glass: its rows inside 6px, where a
+    /// dropdown's (the web's server menu and `Select`) stay inside 4px; the
+    /// rows and separators are the same in both.
+    #[gpui::test]
+    fn a_context_menus_rows_are_inside_the_webs_6px_under_an_apps_glass(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let [one, two, three] = menu_rows(cx, true, true);
+        assert_eq!(one.origin, gpui::point(px(6. + 10.), px(6.)));
+        assert_eq!(two.top() - one.bottom(), px(0.));
+        assert_eq!(three.top() - two.bottom(), px(4. + 1. + 4.));
+    }
+
+    #[gpui::test]
+    fn a_context_menu_keeps_gpui_kits_own_look_without_an_apps_glass(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let [one, two, _] = menu_rows(cx, false, true);
+        assert_eq!(one.origin, gpui::point(px(4. + 8.), px(4.)));
+        assert_eq!(two.top() - one.bottom(), px(2.));
+    }
+
+    /// Bisim: the corners are the web's Tailwind ones on the theme's radius
+    /// (8px in Bisim's app): a `ContextMenu`'s `rounded-xl`, the server
+    /// menu's and `Select`'s `rounded-lg`, a row's `rounded-md`.
+    #[test]
+    fn the_corners_are_the_webs_on_the_themes_radius() {
+        assert_eq!(
+            WebFrame::of(true, px(8.)),
+            WebFrame {
+                padding: px(6.),
+                radius: px(12.)
+            }
+        );
+        assert_eq!(
+            WebFrame::of(false, px(8.)),
+            WebFrame {
+                padding: px(4.),
+                radius: px(8.)
+            }
+        );
+        assert_eq!(WebFrame::row_radius(px(8.)), px(6.));
+        // The web's own `--radius` of 0.75rem gives its 16, 12 and 10.
+        assert_eq!(WebFrame::of(true, px(12.)).radius, px(16.));
+        assert_eq!(WebFrame::row_radius(px(12.)), px(10.));
+        assert_eq!(WebFrame::row_radius(px(0.)), px(0.));
+    }
+
+    /// Bisim: a context menu's submenus are drawn as it is, the ones added
+    /// with `submenu` when it is opened and any wired in as it draws.
+    #[gpui::test]
+    fn a_context_menus_submenus_are_drawn_as_it_is(cx: &mut gpui::TestAppContext) {
+        cx.update(crate::init);
+        let (menu, cx) = cx.add_window_view(|window, cx| {
+            PopupMenu::new(cx).submenu("More", window, cx, |menu, _, _| {
+                menu.item(PopupMenuItem::new("One"))
+            })
+        });
+        let submenu = menu.read_with(cx, |menu, _| match &menu.menu_items[0] {
+            PopupMenuItem::Submenu { menu, .. } => menu.clone(),
+            _ => unreachable!(),
+        });
+        assert!(!submenu.read_with(cx, |menu, _| menu.context_menu));
+        menu.update(cx, |menu, cx| menu.set_context_menu(true, cx));
+        assert!(submenu.read_with(cx, |menu, _| menu.context_menu));
+    }
+
+    /// Bisim: one wired in as the menu draws, after it was opened.
+    #[gpui::test]
+    fn a_submenu_wired_in_at_render_is_drawn_as_its_context_menu(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        cx.update(crate::init);
+        let (late, cx) = cx.add_window_view(|_, cx| {
+            let late = cx.new(|cx| PopupMenu::new(cx));
+            let mut menu = PopupMenu::new(cx).item(PopupMenuItem::submenu("Late", late));
+            menu.context_menu = true;
+            menu
+        });
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        let late = late.read_with(cx, |menu, _| match &menu.menu_items[0] {
+            PopupMenuItem::Submenu { menu, .. } => menu.clone(),
+            _ => unreachable!(),
+        });
+        assert!(late.read_with(cx, |menu, _| menu.context_menu));
+    }
+
+    /// Bisim: a 216px context menu's submenu opens 4px past the open row's
+    /// end, the row standing 6px in and its content 10px further: 198px on
+    /// from that content toward the end, or its right edge 14px back from it
+    /// toward the start; a dropdown's (4px in) 202px on.
+    #[test]
+    fn a_submenu_opens_4px_past_its_row_under_an_apps_glass() {
+        assert_eq!(web_submenu_offsets(px(216.), px(6.)), (px(198.), px(-14.)));
+        assert_eq!(web_submenu_offsets(px(216.), px(4.)), (px(202.), px(-14.)));
+        // The row's end edge: the content start, then the row's width.
+        let (to_end, to_start) = web_submenu_offsets(px(216.), px(6.));
+        let (content_start, row_end) = (px(6. + 10.), px(216. - 6.));
+        assert_eq!(content_start + to_end - row_end, px(4.));
+        assert_eq!(px(6.) - (content_start + to_start), px(4.));
     }
 }
