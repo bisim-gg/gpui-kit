@@ -311,9 +311,10 @@ thumb is one disc with its ring as a border (the second commit): drawn as a
 disc in the ring's colour with a smaller one inside, a dimmed thumb's inner
 disc took the ring's colour from under it (GPUI fades each thing drawn in a
 dimmed element on its own, the browser the whole thumb at once), 53,62,36
-against the web's 21,23,28 in Bisim's muted Notifications volume, 26,28,32
-now. The ring the pointer lights stands outside that border, as `ring-4`
-does: an absolute child is placed inside its parent's border. The
+against the web's 21,23,28 in Bisim's muted Notifications volume at 0,
+26,28,32 after it and 21,23,27 since the third commit. The ring the
+pointer lights stands outside that border, as `ring-4` does: an absolute
+child is placed inside its parent's border. The
 track and the thumb's shadow are as faint as those two colours are: an app
 that draws a slider see-through over a bar of its own (Bisim's voice
 activity threshold) sees no track or shadow come back. A disabled single
