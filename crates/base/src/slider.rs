@@ -739,10 +739,14 @@ impl RenderOnce for Slider {
                 .on_key_down({
                     let state = slider_state.clone();
                     move |event: &KeyDownEvent, window, cx| {
-                        // Bisim: a window the GPUI fork mirrors reads right to left too.
-                        let rtl = LayoutDirection::global(cx).is_rtl()
-                            || window.layout_direction() == gpui::LayoutDirection::Rtl;
                         state.update(cx, |state, cx| {
+                            // Bisim: the direction the bar was drawn in (noted
+                            // at its prepaint), as the pointer is read: right
+                            // to left in a window the GPUI fork mirrors, but
+                            // not in a part of it kept left to right (`ltr`),
+                            // which the window's own direction, read here
+                            // outside drawing, would reverse.
+                            let rtl = LayoutDirection::global(cx).is_rtl() || state.mirrored;
                             let step = state.accessibility_step();
                             let range = state.max - state.min;
                             let Some(delta) = key_delta(&event.keystroke, axis, rtl, step, range)
@@ -1462,6 +1466,55 @@ mod tests {
             state.read_with(cx, |state, _| state.value()),
             SliderValue::Single(75.)
         );
+    }
+
+    // Bisim: the arrow keys follow the direction the bar was drawn in, as
+    // the pointer does: from the right in a window the GPUI fork mirrors,
+    // from the left in a part of it kept left to right.
+    #[gpui::test]
+    fn arrow_keys_follow_the_direction_the_slider_was_drawn_in(cx: &mut gpui::TestAppContext) {
+        struct Mirrored {
+            state: Entity<SliderState>,
+            focus: FocusHandle,
+            kept_ltr: bool,
+        }
+
+        impl Render for Mirrored {
+            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                let slider = Slider::new(&self.state)
+                    .track_focus(&self.focus)
+                    .w(px(100.))
+                    .child(SliderIndicator::new(&self.state).w(px(100.)).h(px(4.)));
+                div().w(px(200.)).h(px(20.)).map(|this| {
+                    if self.kept_ltr {
+                        this.child(div().ltr().child(slider))
+                    } else {
+                        this.child(slider)
+                    }
+                })
+            }
+        }
+
+        for (kept_ltr, after_right) in [(false, 45.), (true, 55.)] {
+            let (view, cx) = cx.add_window_view(|_, cx| Mirrored {
+                state: cx.new(|_| SliderState::new().step(5.).default_value(50.)),
+                focus: cx.focus_handle(),
+                kept_ltr,
+            });
+            let state = view.read_with(cx, |view, _| view.state.clone());
+            cx.update(|window, cx| {
+                window.set_layout_direction(gpui::LayoutDirection::Rtl);
+                view.read(cx).focus.clone().focus(window, cx);
+                window.draw(cx).clear(cx);
+            });
+            assert_eq!(state.read_with(cx, |state, _| state.mirrored), !kept_ltr);
+            cx.simulate_keystrokes("right");
+            assert_eq!(
+                state.read_with(cx, |state, _| state.value().end()),
+                after_right,
+                "kept left to right: {kept_ltr}"
+            );
+        }
     }
 
     #[gpui::test]
