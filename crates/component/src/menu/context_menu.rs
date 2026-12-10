@@ -4,7 +4,7 @@ use std::{
 };
 
 use gpui::{
-    Anchor, AnyElement, App, Bounds, Context, DismissEvent, Element, ElementId, Entity,
+    Anchor, AnyElement, App, Axis, Bounds, Context, DismissEvent, Element, ElementId, Entity,
     FocusHandle, Focusable, GlobalElementId, Hitbox, HitboxBehavior, InspectorElementId,
     InteractiveElement, IntoElement, LayoutId, LongPressEvent, MouseButton, MouseDownEvent,
     ParentElement, Pixels, Point, Position, Style, StyleRefinement, Styled, Subscription,
@@ -165,7 +165,19 @@ struct DeferredMenu {
     menu_view: Entity<PopupMenu>,
     position: Point<Pixels>,
     anchor: Anchor,
+    /// Bisim: placed as the web's `ContextMenu` places one, under an app's
+    /// glass (`crate::styled::web_look`).
+    web_look: bool,
     menu: Option<AnyElement>,
+}
+
+/// Bisim: the pointer's corner a menu at it hangs from, the one across both
+/// axes from the menu's own `anchor`, so the menu can turn to the pointer's
+/// other side.
+fn pointer_corner(anchor: Anchor) -> Anchor {
+    anchor
+        .other_side_along(Axis::Horizontal)
+        .other_side_along(Axis::Vertical)
 }
 
 impl DeferredMenu {
@@ -178,13 +190,28 @@ impl DeferredMenu {
                     .on_scroll(|_, _, cx| {
                         cx.stop_propagation();
                     })
-                    .child(
-                        anchored()
-                            .position(self.position)
-                            .snap_to_window_with_margin(px(8.))
+                    .child({
+                        let menu = anchored();
+                        // Bisim: under an app's glass, hung from the pointer
+                        // so that it turns to the pointer's other side where
+                        // its own has no room, as the web's `ContextMenu`
+                        // does (above the pointer near the window's foot,
+                        // toward the end near its start edge); only where
+                        // neither side has room is it kept inside the window.
+                        // GPUI Kit's own slides it along the window's edge,
+                        // over the pointer.
+                        let menu = if self.web_look {
+                            menu.attach(
+                                Bounds::new(self.position, gpui::Size::default()),
+                                pointer_corner(self.anchor),
+                            )
+                        } else {
+                            menu.position(self.position)
+                        };
+                        menu.snap_to_window_with_margin(px(8.))
                             .anchor(self.anchor)
-                            .child(self.menu_view.clone()),
-                    ),
+                            .child(self.menu_view.clone())
+                    }),
             ),
         )
         .with_priority(gpui_base::POPUP_PRIORITY)
@@ -298,6 +325,7 @@ impl<E: ParentElement + Styled + IntoElement + 'static> Element for ContextMenu<
                         menu_view,
                         position,
                         anchor,
+                        web_look: crate::styled::web_look(cx),
                         menu: None,
                     });
 
@@ -853,5 +881,83 @@ mod tests {
             cx.debug_bounds("kbd:ctrl-c").is_some(),
             "the shortcut hint must be painted on the same frame as its item"
         );
+    }
+
+    /// Bisim: a window wide menu target, its menu one 100 by 32 row.
+    struct EdgeRoot;
+
+    impl Render for EdgeRoot {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            div().id("target").size_full().context_menu(|menu, _, _| {
+                menu.item(PopupMenuItem::element(|_, _| {
+                    div()
+                        .debug_selector(|| "edge-row".into())
+                        .w(px(100.))
+                        .h(px(32.))
+                }))
+            })
+        }
+    }
+
+    /// Bisim: the row of a menu opened 20px from the window's bottom right
+    /// corner, and the pointer.
+    fn menu_by_the_corner(
+        cx: &mut TestAppContext,
+        glass: bool,
+    ) -> (gpui::Bounds<Pixels>, Point<Pixels>) {
+        cx.update(|cx| {
+            cx.set_global(Theme::default());
+            super::super::popup_menu::init(cx);
+            if glass {
+                cx.set_global(crate::SurfaceGlass {
+                    glass: gpui::Glass::default(),
+                    tint: gpui::transparent_black(),
+                });
+            }
+        });
+        let (_root, cx) = cx.add_window_view(|_, _| EdgeRoot);
+        let cx: &mut VisualTestContext = cx;
+        cx.run_until_parked();
+        cx.update(|window, cx| {
+            _ = window.draw(cx);
+        });
+        let viewport = cx.update(|window, _| window.viewport_size());
+        let pointer = point(viewport.width - px(20.), viewport.height - px(20.));
+        cx.simulate_event(MouseDownEvent {
+            button: MouseButton::Right,
+            position: pointer,
+            modifiers: Default::default(),
+            click_count: 1,
+            first_mouse: false,
+        });
+        cx.run_until_parked();
+        cx.update(|window, cx| {
+            _ = window.draw(cx);
+        });
+        (cx.debug_bounds("edge-row").expect("the menu is open"), pointer)
+    }
+
+    /// Bisim: under an app's glass a menu with no room beyond the pointer
+    /// opens on its other side, above it and toward the start, as the web's
+    /// `ContextMenu` does.
+    #[gpui::test]
+    fn a_menu_turns_to_the_pointers_other_side_under_an_apps_glass(cx: &mut TestAppContext) {
+        let (row, pointer) = menu_by_the_corner(cx, true);
+        assert!(row.bottom() <= pointer.y, "{row:?} under {pointer:?}");
+        assert!(row.right() <= pointer.x, "{row:?} right of {pointer:?}");
+    }
+
+    /// Bisim: GPUI Kit's own slides it back inside the window, over the
+    /// pointer.
+    #[gpui::test]
+    fn a_menu_slides_inside_the_window_without_an_apps_glass(cx: &mut TestAppContext) {
+        let (row, pointer) = menu_by_the_corner(cx, false);
+        assert!(row.bottom() > pointer.y, "{row:?} above {pointer:?}");
+    }
+
+    #[test]
+    fn a_menu_hangs_from_the_pointers_far_corner() {
+        assert_eq!(pointer_corner(Anchor::TopLeft), Anchor::BottomRight);
+        assert_eq!(pointer_corner(Anchor::TopRight), Anchor::BottomLeft);
     }
 }
