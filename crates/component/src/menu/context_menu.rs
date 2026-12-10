@@ -466,6 +466,8 @@ fn open_menu(
             menu.update(cx, |menu, cx| {
                 menu.set_trigger_focus(trigger_focus_handle, cx);
                 menu.set_previous_focus(previous_focus_handle, cx);
+                // Bisim: drawn as the web's `ContextMenu` under an app's glass.
+                menu.set_context_menu(true, cx);
             });
 
             // A menu on another element must not keep the last
