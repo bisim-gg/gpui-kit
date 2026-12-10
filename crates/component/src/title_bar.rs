@@ -1,4 +1,4 @@
-use std::rc::Rc;
+use std::{collections::HashMap, rc::Rc};
 
 use gpui_base::LogicalStyledExt as _;
 
@@ -8,16 +8,65 @@ use crate::{
 #[cfg(target_os = "linux")]
 use gpui::Subscription;
 use gpui::{
-    AnyElement, App, Background, ClickEvent, Context, Decorations, Hsla, InteractiveElement,
-    IntoElement, MouseButton, ParentElement, Pixels, Render, RenderOnce, Rgba,
-    StatefulInteractiveElement as _, StyleRefinement, Styled, TitlebarOptions, Window,
-    WindowButton, WindowButtonLayout, WindowControlArea, WindowOptions, div, linear_color_stop,
-    linear_gradient, prelude::FluentBuilder as _, px, rems,
+    AnyElement, App, Background, ClickEvent, Context, Decorations, DefiniteLength, Global, Hsla,
+    InteractiveElement, IntoElement, Length, MouseButton, ParentElement, Pixels, Render,
+    RenderOnce, Rgba, StatefulInteractiveElement as _, StyleRefinement, Styled, TitlebarOptions,
+    Window, WindowButton, WindowButtonLayout, WindowControlArea, WindowId, WindowOptions, div,
+    linear_color_stop, linear_gradient, prelude::FluentBuilder as _, px, rems,
 };
 use gpui_base::TestSupportExt as _;
 use smallvec::SmallVec;
 
 pub const TITLE_BAR_HEIGHT: Pixels = px(34.);
+
+/// Bisim: the height each window's title bar was last drawn at. An app may
+/// draw the bar at a height of its own (Bisim's desktop app draws it at 32px,
+/// as the Electron app's strip), and what GPUI Kit places under the bar (the
+/// line above which a dialog's backdrop takes no click, a sheet's top, a
+/// notification's top) followed `TITLE_BAR_HEIGHT` alone.
+#[derive(Default)]
+struct DrawnTitleBars(HashMap<WindowId, Pixels>);
+
+impl Global for DrawnTitleBars {}
+
+/// Bisim: the height `window`'s title bar was last drawn at, or
+/// `TITLE_BAR_HEIGHT` in a window where none has been drawn.
+pub(crate) fn drawn_height(window: &Window, cx: &App) -> Pixels {
+    cx.try_global::<DrawnTitleBars>()
+        .and_then(|bars| bars.0.get(&window.window_handle().window_id()).copied())
+        .unwrap_or(TITLE_BAR_HEIGHT)
+}
+
+/// Bisim: a place GPUI Kit's default puts `below` under the title bar
+/// (`TITLE_BAR_HEIGHT + below`) is `below` under the bar as it was drawn; a
+/// place the app chose itself stays where it chose.
+pub(crate) fn under_drawn_bar(setting: Pixels, below: Pixels, window: &Window, cx: &App) -> Pixels {
+    if setting == TITLE_BAR_HEIGHT + below {
+        drawn_height(window, cx) + below
+    } else {
+        setting
+    }
+}
+
+/// Bisim: the height a title bar of `style` is drawn at: the app's own,
+/// given in pixels or rems, else `TITLE_BAR_HEIGHT`.
+fn styled_height(style: &StyleRefinement, rem_size: Pixels) -> Pixels {
+    match style.size.height {
+        Some(Length::Definite(DefiniteLength::Absolute(height))) => height.to_pixels(rem_size),
+        _ => TITLE_BAR_HEIGHT,
+    }
+}
+
+fn note_drawn_height(height: Pixels, window: &Window, cx: &mut App) {
+    let id = window.window_handle().window_id();
+    let known = cx
+        .try_global::<DrawnTitleBars>()
+        .and_then(|bars| bars.0.get(&id).copied());
+    if known != Some(height) {
+        cx.default_global::<DrawnTitleBars>().0.insert(id, height);
+    }
+}
+
 #[cfg(target_os = "macos")]
 const TITLE_BAR_LEFT_PADDING: Pixels = px(80.);
 #[cfg(not(target_os = "macos"))]
@@ -378,6 +427,8 @@ impl RenderOnce for TitleBar {
         });
         let radii = crate::window_corner_radii(window, cx);
         let button_layout = window_button_layout(cx);
+        // Bisim: the height it is drawn at, for what sits under it.
+        note_drawn_height(styled_height(&self.style, window.rem_size()), window, cx);
 
         div().flex_shrink_0().child(
             div()
@@ -633,5 +684,47 @@ mod tests {
                 linear_color_stop(title_bar, 1.),
             )
         );
+    }
+
+    /// Bisim: a title bar of `height`, or GPUI Kit's own with `None`.
+    struct Bar(Option<Pixels>);
+
+    impl Render for Bar {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            match self.0 {
+                Some(height) => TitleBar::new().h(height),
+                None => TitleBar::new(),
+            }
+        }
+    }
+
+    /// Bisim: what sits under the bar follows the height it was drawn at;
+    /// a window with no bar drawn keeps GPUI Kit's, and a place the app
+    /// chose itself stays.
+    #[gpui::test]
+    fn what_sits_under_the_bar_follows_the_height_it_was_drawn_at(cx: &mut TestAppContext) {
+        cx.update(crate::init);
+        for (bar, drawn) in [
+            (Some(px(32.)), px(32.)),
+            (Some(px(40.)), px(40.)),
+            (None, TITLE_BAR_HEIGHT),
+        ] {
+            let (_, cx) = cx.add_window_view(move |_, _| Bar(bar));
+            cx.update(|window, cx| {
+                window.draw(cx).clear(cx);
+                assert_eq!(drawn_height(window, cx), drawn);
+                let below = px(16.);
+                assert_eq!(
+                    under_drawn_bar(TITLE_BAR_HEIGHT + below, below, window, cx),
+                    drawn + below
+                );
+                assert_eq!(under_drawn_bar(px(60.), below, window, cx), px(60.));
+            });
+        }
+        let (_, cx) = cx.add_window_view(|_, _| gpui::Empty);
+        cx.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            assert_eq!(drawn_height(window, cx), TITLE_BAR_HEIGHT);
+        });
     }
 }

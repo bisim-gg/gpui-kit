@@ -164,7 +164,9 @@ impl RenderOnce for Sheet {
                 frame_insets.left + frame_insets.right,
                 frame_insets.top + frame_insets.bottom,
             );
-        let top = cx.theme().sheet.margin_top;
+        // Bisim: under the bar as it was drawn, unless the app chose a top.
+        let top =
+            crate::title_bar::under_drawn_bar(cx.theme().sheet.margin_top, px(0.), window, cx);
         let base_size = window.text_style().font_size;
         let rem_size = window.rem_size();
         let mut paddings = Edges::all(px(16.));
