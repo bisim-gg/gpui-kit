@@ -7,9 +7,9 @@ use gpui_base::{
 };
 
 use gpui::{
-    App, Axis, Background, Corners, DefiniteLength, ElementId, Entity, EntityId, Hsla,
-    InteractiveElement as _, IntoElement, MouseButton, ParentElement as _, Pixels, RenderOnce,
-    SharedString, StatefulInteractiveElement as _, StyleRefinement, Styled, Window, div,
+    App, Axis, Background, Corners, ElementId, Entity, EntityId, Hsla, InteractiveElement as _,
+    IntoElement, MouseButton, ParentElement as _, Pixels, RenderOnce, SharedString,
+    StatefulInteractiveElement as _, StyleRefinement, Styled, Window, div,
     prelude::FluentBuilder as _, px, relative,
 };
 
@@ -17,6 +17,70 @@ use gpui::{
 const THUMB_RING_WIDTH: Pixels = px(3.);
 /// Opacity of the fully grown thumb ring.
 const THUMB_RING_OPACITY: f32 = 0.5;
+
+/// Bisim: a slider as Bisim's web app draws one (shadcn/ui's `Slider` on
+/// Tailwind CSS, Radix underneath), where the app floats GPUI Kit in its own
+/// glass (`styled::web_look`), in CSS pixels: an 18px box (`py-1.5`) round a
+/// 6px track in the web's `overlay-5` with the filled part in the slider's
+/// colour, a 16px thumb on the page's colour inside a 2px ring of the
+/// slider's colour with Tailwind's `shadow-sm`, kept inside the track as
+/// Radix keeps it, a 4px ring round it at 20% of the theme's ring under the
+/// pointer and 40% while it has the keyboard, and all of it at half opacity
+/// while disabled. GPUI Kit's own track is the slider's colour at 20%, its
+/// thumb ring 1px at half that colour, centred on the value.
+const WEB_BOX: Pixels = px(18.);
+const WEB_TRACK: Pixels = px(6.);
+const WEB_THUMB: Pixels = px(16.);
+const WEB_THUMB_RING: Pixels = px(2.);
+const WEB_HOVER_RING: Pixels = px(4.);
+const WEB_HOVER_RING_OPACITY: f32 = 0.2;
+const WEB_FOCUS_RING_OPACITY: f32 = 0.4;
+const WEB_DISABLED_OPACITY: f32 = 0.5;
+/// Bisim: the web's `overlay-5`, white at 16% on a dark theme and black on a
+/// light one.
+const WEB_TRACK_ALPHA: f32 = 0.16;
+
+/// Bisim: the web's track colour in a dark or a light theme, as faint as the
+/// slider's own colour is (an app that hides a slider's colour to draw its
+/// own bar under it hides the track too).
+fn web_track(dark: bool, bar_alpha: f32) -> Hsla {
+    let ink = if dark { gpui::white() } else { gpui::black() };
+    ink.opacity(WEB_TRACK_ALPHA * bar_alpha)
+}
+
+/// Bisim: how far the web's thumb stands from the track's minimum end at
+/// `fraction` of the way, its start edge: Radix keeps the whole thumb inside
+/// the track (`getThumbInBoundsOffset`), so its centre runs from half a thumb
+/// in at the minimum to half a thumb short of the maximum. GPUI Kit centres
+/// it on the value, half outside the track at either end. As a share of the
+/// track plus a length in pixels, since the track's own length is not known
+/// here.
+fn web_thumb_offset(fraction: f32) -> (f32, Pixels) {
+    (fraction, -WEB_THUMB * fraction)
+}
+
+/// Bisim: Tailwind's `shadow-sm` (`0 1px 3px 0` and `0 1px 2px -1px`, black
+/// at 10%), as faint as the thumb is. GPUI blurs by the radius where CSS
+/// blurs by twice it.
+fn web_thumb_shadow(alpha: f32) -> Vec<gpui::BoxShadow> {
+    let ink = gpui::black().opacity(0.1 * alpha);
+    vec![
+        gpui::BoxShadow {
+            color: ink,
+            offset: gpui::point(px(0.), px(1.)),
+            blur_radius: px(1.5),
+            spread_radius: px(0.),
+            inset: false,
+        },
+        gpui::BoxShadow {
+            color: ink,
+            offset: gpui::point(px(0.), px(1.)),
+            blur_radius: px(1.),
+            spread_radius: px(-1.),
+            inset: false,
+        },
+    ]
+}
 /// The animated hover ring of one thumb.
 struct ThumbRing {
     interaction: Entity<ThumbInteraction>,
@@ -49,6 +113,7 @@ impl ThumbRing {
         start: bool,
         focused: bool,
         color: Hsla,
+        web_look: bool,
         window: &mut Window,
         cx: &mut App,
     ) -> Self {
@@ -70,10 +135,21 @@ impl ThumbRing {
             cx,
         );
 
+        // Bisim: the web's ring under an app's glass.
+        let (width, opacity) = if web_look {
+            let opacity = if focused {
+                WEB_FOCUS_RING_OPACITY
+            } else {
+                WEB_HOVER_RING_OPACITY
+            };
+            (WEB_HOVER_RING, opacity)
+        } else {
+            (THUMB_RING_WIDTH, THUMB_RING_OPACITY)
+        };
         Self {
             interaction,
-            width: THUMB_RING_WIDTH * progress,
-            color: color.alpha(THUMB_RING_OPACITY * progress),
+            width: width * progress,
+            color: color.alpha(opacity * progress),
         }
     }
 
@@ -226,6 +302,10 @@ impl RenderOnce for Slider {
         };
 
         let ring_color = cx.theme().ring;
+        // Bisim: the web's slider under an app's glass.
+        let web = crate::styled::web_look(cx);
+        let dark = cx.theme().mode.is_dark();
+        let bar_alpha = bar_color.as_solid().map_or(1., |color| color.a);
         let entity_id = self.state.entity_id();
         let focus_handle = window
             .use_keyed_state(("slider-focus", entity_id), cx, |_, cx| cx.focus_handle())
@@ -233,31 +313,47 @@ impl RenderOnce for Slider {
             .clone();
         let is_focused = focus_handle.is_focused(window);
         let start_ring =
-            is_range.then(|| ThumbRing::new(entity_id, true, false, ring_color, window, cx));
+            is_range.then(|| ThumbRing::new(entity_id, true, false, ring_color, web, window, cx));
         // The keys move the end thumb, so it carries the focus ring.
-        let end_ring = ThumbRing::new(entity_id, false, is_focused, ring_color, window, cx);
+        let end_ring = ThumbRing::new(entity_id, false, is_focused, ring_color, web, window, cx);
 
-        let thumb = |position: DefiniteLength, start: bool, ring: ThumbRing| {
+        let thumb = |fraction: f32, start: bool, ring: ThumbRing| {
+            // Bisim: inside the track, as the web's, under an app's glass.
+            let (position, back) = if web {
+                let (share, back) = web_thumb_offset(fraction);
+                (relative(share), back)
+            } else {
+                (relative(fraction), -px(8.))
+            };
             SliderThumb::new(&self.state)
                 .axis(axis)
                 .start(start)
                 .disabled(self.disabled)
-                .when(!self.disabled, |this| {
+                // Bisim: the web draws a disabled thumb, dimmed with the rest.
+                .when(!self.disabled || web, |this| {
                     this.absolute()
                         .when(axis.is_horizontal(), |this| {
-                            this.top(px(-5.)).inset_s(position, cx).ms(-px(8.), cx)
+                            this.top(px(-5.)).inset_s(position, cx).ms(back, cx)
                         })
                         .when(axis.is_vertical(), |this| {
-                            this.bottom(position).left(px(-5.)).mb(-px(8.))
+                            this.bottom(position).left(px(-5.)).mb(back)
                         })
                         .flex()
                         .items_center()
                         .justify_center()
                         .flex_shrink_0()
                         .rounded_full_style(cx)
-                        .bg(bar_color.opacity(0.5))
-                        .size_4()
-                        .p(px(1.))
+                        .map(|this| {
+                            if web {
+                                let thumb_alpha = thumb_bg.as_solid().map_or(1., |color| color.a);
+                                this.bg(bar_color)
+                                    .size(WEB_THUMB)
+                                    .p(WEB_THUMB_RING)
+                                    .shadow(web_thumb_shadow(thumb_alpha))
+                            } else {
+                                this.bg(bar_color.opacity(0.5)).size_4().p(px(1.))
+                            }
+                        })
                         .on_hover({
                             let interaction = ring.interaction.clone();
                             move |entered, _, cx| {
@@ -323,25 +419,44 @@ impl RenderOnce for Slider {
             .refine_style(&self.style)
             .bg(cx.theme().transparent)
             .text_color(cx.theme().foreground)
+            .when(web && self.disabled, |this| {
+                this.opacity(WEB_DISABLED_OPACITY)
+            })
             .child(
                 SliderTrack::new(&self.state)
                     .axis(axis)
                     .disabled(self.disabled)
                     .flex()
+                    // Bisim: the web's box under an app's glass.
                     .when(axis.is_horizontal(), |this| {
-                        this.items_center().h_6().w_full()
+                        this.items_center()
+                            .map(|this| if web { this.h(WEB_BOX) } else { this.h_6() })
+                            .w_full()
                     })
                     .when(axis.is_vertical(), |this| {
-                        this.justify_center().w_6().h_full()
+                        this.justify_center()
+                            .map(|this| if web { this.w(WEB_BOX) } else { this.w_6() })
+                            .h_full()
                     })
                     .flex_shrink_0()
                     .child(
                         SliderIndicator::new(&self.state)
                             .relative()
-                            .when(axis.is_horizontal(), |this| this.w_full().h_1p5())
-                            .when(axis.is_vertical(), |this| this.h_full().w_1p5())
-                            .bg(bar_color.opacity(0.2))
-                            .active(|this| this.bg(bar_color.opacity(0.4)))
+                            // Bisim: the web's track under an app's glass.
+                            .map(|this| {
+                                if web {
+                                    this.when(axis.is_horizontal(), |this| {
+                                        this.w_full().h(WEB_TRACK)
+                                    })
+                                    .when(axis.is_vertical(), |this| this.h_full().w(WEB_TRACK))
+                                    .bg(web_track(dark, bar_alpha))
+                                } else {
+                                    this.when(axis.is_horizontal(), |this| this.w_full().h_1p5())
+                                        .when(axis.is_vertical(), |this| this.h_full().w_1p5())
+                                        .bg(bar_color.opacity(0.2))
+                                        .active(|this| this.bg(bar_color.opacity(0.4)))
+                                }
+                            })
                             .corner_radii(radius)
                             .child(
                                 div()
@@ -357,9 +472,9 @@ impl RenderOnce for Slider {
                                     .rounded_full_style(cx),
                             )
                             .when_some(start_ring, |this, ring| {
-                                this.child(thumb(relative(percentage.start), true, ring))
+                                this.child(thumb(percentage.start, true, ring))
                             })
-                            .child(thumb(relative(percentage.end), false, end_ring)),
+                            .child(thumb(percentage.end, false, end_ring)),
                     ),
             )
     }
@@ -434,5 +549,59 @@ mod tests {
         let (cx, state) = harness(cx, true);
         cx.simulate_click(point(px(50.), px(12.)), Modifiers::default());
         cx.update(|_, cx| assert_eq!(state.read(cx).value(), SliderValue::Single(0.)));
+    }
+
+    /// Bisim: the thumb's bounds in a 100px slider at `value`, with or
+    /// without an app's glass.
+    fn thumb_at(cx: &mut TestAppContext, value: f32) -> gpui::Bounds<Pixels> {
+        let state = cx.new(|_| SliderState::new().default_value(value));
+        let (_, cx) = cx.add_window_view(move |_, _| Harness {
+            state,
+            disabled: false,
+        });
+        cx.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            let id = ElementId::from(("slider-thumb", 0u32));
+            gpui_base::test_support::find_all(window, &[], &id)
+                .first()
+                .unwrap_or_else(|| panic!("{}", gpui_base::test_support::registered_paths(window)))
+                .bounds()
+        })
+    }
+
+    /// Bisim: under an app's glass the thumb is the web's: 16px, and kept
+    /// inside the track as Radix keeps it, its start edge on the track's at
+    /// the minimum and its end edge on the track's at the maximum. GPUI
+    /// Kit's own is centred on the value.
+    #[gpui::test]
+    fn the_thumb_stays_inside_the_track_under_an_apps_glass(cx: &mut TestAppContext) {
+        cx.update(crate::theme::init);
+        for (value, kit_left) in [(0., -8.), (50., 42.), (100., 92.)] {
+            let thumb = thumb_at(cx, value);
+            assert_eq!(thumb.origin.x, px(kit_left), "GPUI Kit's own at {value}");
+        }
+        cx.update(|cx| {
+            cx.set_global(crate::SurfaceGlass {
+                glass: gpui::Glass::default(),
+                tint: gpui::transparent_black(),
+            })
+        });
+        for (value, left) in [(0., 0.), (50., 42.), (100., 84.)] {
+            let thumb = thumb_at(cx, value);
+            assert_eq!(thumb.origin.x, px(left), "the web's at {value}");
+            assert_eq!(thumb.size, gpui::size(px(16.), px(16.)));
+        }
+    }
+
+    /// Bisim: the web's track is `overlay-5`, white or black at 16% by the
+    /// theme, and as faint as the slider's own colour, so a slider whose
+    /// colour an app hides shows no track either.
+    #[test]
+    fn the_webs_track_is_overlay_5_as_faint_as_the_sliders_colour() {
+        assert_eq!(web_track(true, 1.), gpui::white().opacity(0.16));
+        assert_eq!(web_track(false, 1.), gpui::black().opacity(0.16));
+        assert_eq!(web_track(true, 0.).a, 0.);
+        assert_eq!(web_thumb_offset(0.), (0., px(0.)));
+        assert_eq!(web_thumb_offset(1.), (1., px(-16.)));
     }
 }
