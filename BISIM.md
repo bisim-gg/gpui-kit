@@ -340,7 +340,12 @@ the focus ring only while the last input was the keyboard
 hover and a press still light its 20% ring; GPUI Kit's own look keeps
 ringing a focused thumb. One difference stays: GPUI calls any mouse move
 pointer input, so a thumb focused from the keys loses its ring when the
-pointer moves, where the browser keeps it. Tests:
+pointer moves, where the browser keeps it. And a key pressed while the
+thumb holds the focus a press gave it rings it here, where Chrome settles
+`focus-visible` as the focus comes and keeps the ring off until the focus
+moves by the keys (measured on Bisim's web on 2026-12-10: Right after a
+press on the volume track moved the value with no ring, and Tab then
+Shift+Tab back to it brought the ring). Tests:
 `the_thumb_stays_inside_the_track_under_an_apps_glass`,
 `the_webs_track_is_overlay_5_as_faint_as_the_sliders_colour`,
 `a_disabled_slider_draws_nothing_under_its_thumb_under_an_apps_glass` and
@@ -499,6 +504,14 @@ fork: the same `gpui-component` tests pass (263, the new one included),
 `gpui-base` with the filter and `slider` gives 588 tests with the same nine
 failing and nothing else, and `cargo clippy -p gpui-component --features
 gpui-fast,test-support --lib --tests` is clean.
+
+With N's fourth commit, run on Windows on 2026-12-10 against the fork at
+`2aa517e`: all of `gpui-component`'s lib tests pass (868, the new one
+included, which fails without the change: the ring was still on after
+the press), and `gpui-base` with the filter, `scroll_bounce` and `slider`
+gives 616 tests with the same thirteen failing (the nine and the four
+`scroll_bounce` list tests) and nothing else; `cargo clippy -p
+gpui-component --features gpui-fast,test-support --lib --tests` is clean.
 
 ## Not patched
 
