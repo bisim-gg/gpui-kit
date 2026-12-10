@@ -57,7 +57,7 @@ layer, the component layer and a clippy allowance.
 | K | `message_scroller: Let the list glide the fork's smooth wheel, and notify the state only for what it shows`, `message_scroller: Draw the scrollbar, the jump button and the bottom fade in views of their own` | yes |
 | L | `menu: Draw rows and separators as Bisim's web app does under an app's glass` | yes (F's `SurfaceGlass` turns it on) |
 | M | `button: Dim a disabled button to half as Bisim's web app does under an app's glass`, `button: Draw a disabled button's label as the web's faded one` | yes (F's `SurfaceGlass` turns it on) |
-| N | `slider: Draw the track and thumb as Bisim's web app does under an app's glass`, `slider: Draw the web thumb as one disc with its ring as a border` | yes (F's `SurfaceGlass` turns it on) |
+| N | `slider: Draw the track and thumb as Bisim's web app does under an app's glass`, `slider: Draw the web thumb as one disc with its ring as a border`, `slider: Draw nothing under a disabled web slider's thumb` | yes (F's `SurfaceGlass` turns it on) |
 | O | `title_bar: Place what sits under the title bar by the height it was drawn at` | no: could go upstream as it is |
 
 **A.** `crates/base/src/input/base/element.rs`, `layout_lines`. The textarea
@@ -316,9 +316,20 @@ now. The ring the pointer lights stands outside that border, as `ring-4`
 does: an absolute child is placed inside its parent's border. The
 track and the thumb's shadow are as faint as those two colours are: an app
 that draws a slider see-through over a bar of its own (Bisim's voice
-activity threshold) sees no track or shadow come back. Tests:
-`the_thumb_stays_inside_the_track_under_an_apps_glass` and
-`the_webs_track_is_overlay_5_as_faint_as_the_sliders_colour`.
+activity threshold) sees no track or shadow come back. A disabled single
+value draws nothing under its thumb (the third commit, from a review the
+same day): its fill runs up to the thumb's start edge and its track from
+the thumb's end edge on (`web_thumb_edges`). With the fill and the track
+under it, the half thumb let them through, as GPUI fades each thing on its
+own and so does any fade the app puts round the slider: Bisim's muted
+Notifications volume at 61 showed 52,62,36 on the thumb's fill side and
+25,27,32 on its track side where the web's is 21,23,28 across, and is
+21,23,27 across now, its fill 58,69,36 as the web's (63,75,42 over the
+track before). A range or a reversed fill, which the app has none of
+disabled, is still drawn whole under its thumbs. Tests:
+`the_thumb_stays_inside_the_track_under_an_apps_glass`,
+`the_webs_track_is_overlay_5_as_faint_as_the_sliders_colour` and
+`a_disabled_slider_draws_nothing_under_its_thumb_under_an_apps_glass`.
 
 Measured beside the web on 2026-12-10 in Bisim's app (profile
 `n3-kitlook`): the server menu in Persian, dark and light, and in English,
@@ -467,6 +478,12 @@ without its change: Right gave 45 for 55 in a part kept left to right).
 `-p gpui-base --lib --tests` stops at two redundant clones in upstream's
 test code (`resizable/mod.rs:817`, `text/inline.rs:2171`), which none of
 these touch.
+
+At the review of 2026-12-10, with N's third commit, against the same
+fork: the same `gpui-component` tests pass (263, the new one included),
+`gpui-base` with the filter and `slider` gives 588 tests with the same nine
+failing and nothing else, and `cargo clippy -p gpui-component --features
+gpui-fast,test-support --lib --tests` is clean.
 
 ## Not patched
 
