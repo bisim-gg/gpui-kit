@@ -57,7 +57,7 @@ layer, the component layer and a clippy allowance.
 | K | `message_scroller: Let the list glide the fork's smooth wheel, and notify the state only for what it shows`, `message_scroller: Draw the scrollbar, the jump button and the bottom fade in views of their own` | yes |
 | L | `menu: Draw rows and separators as Bisim's web app does under an app's glass` | yes (F's `SurfaceGlass` turns it on) |
 | M | `button: Dim a disabled button to half as Bisim's web app does under an app's glass`, `button: Draw a disabled button's label as the web's faded one` | yes (F's `SurfaceGlass` turns it on) |
-| N | `slider: Draw the track and thumb as Bisim's web app does under an app's glass`, `slider: Draw the web thumb as one disc with its ring as a border`, `slider: Draw nothing under a disabled web slider's thumb` | yes (F's `SurfaceGlass` turns it on) |
+| N | `slider: Draw the track and thumb as Bisim's web app does under an app's glass`, `slider: Draw the web thumb as one disc with its ring as a border`, `slider: Draw nothing under a disabled web slider's thumb`, `slider: Ring a web slider's thumb for the keys, not after a press` | yes (F's `SurfaceGlass` turns it on) |
 | O | `title_bar: Place what sits under the title bar by the height it was drawn at` | no: could go upstream as it is |
 | P | `menu: Draw a context menu's frame, its rows' corners and its submenus as Bisim's web app does under an app's glass`, `menu: Work out where a submenu opens under an app's glass in a function of its own, and test it` | yes (F's `SurfaceGlass` turns it on) |
 | Q | `menu: Turn a context menu to the pointer's other side as Bisim's web app does under an app's glass`, `menu: Keep a context menu with no room above or below the pointer at the window's foot, as Bisim's web app does under an app's glass (Q, second commit)` | yes (F's `SurfaceGlass` turns it on) |
@@ -329,10 +329,29 @@ Notifications volume at 61 showed 52,62,36 on the thumb's fill side and
 25,27,32 on its track side where the web's is 21,23,28 across, and is
 21,23,27 across now, its fill 58,69,36 as the web's (63,75,42 over the
 track before). A range or a reversed fill, which the app has none of
-disabled, is still drawn whole under its thumbs. Tests:
+disabled, is still drawn whole under its thumbs. The focus ring comes from
+the keys only (the fourth commit, from a review of 2026-12-10): the web's
+`focus-visible` ring is not drawn after a pointer press, since Radix
+focuses the thumb from the pointer with `focusVisible` off, but GPUI Kit
+rang the focused end thumb however it was focused, and a press on the
+track focuses the slider (`track_focus`), so after a click on Bisim's
+volume track the 4px ring at 40% stayed on the thumb once the pointer had
+left it, until the focus moved. Under the glass the end thumb now takes
+the focus ring only while the last input was the keyboard
+(`Window::last_input_was_keyboard`, as `speech/button.rs` does), and
+hover and a press still light its 20% ring; GPUI Kit's own look keeps
+ringing a focused thumb. One difference stays: GPUI calls any mouse move
+pointer input, so a thumb focused from the keys loses its ring when the
+pointer moves, where the browser keeps it. And a key pressed while the
+thumb holds the focus a press gave it rings it here, where Chrome settles
+`focus-visible` as the focus comes and keeps the ring off until the focus
+moves by the keys (measured on Bisim's web on 2026-12-10: Right after a
+press on the volume track moved the value with no ring, and Tab then
+Shift+Tab back to it brought the ring). Tests:
 `the_thumb_stays_inside_the_track_under_an_apps_glass`,
-`the_webs_track_is_overlay_5_as_faint_as_the_sliders_colour` and
-`a_disabled_slider_draws_nothing_under_its_thumb_under_an_apps_glass`.
+`the_webs_track_is_overlay_5_as_faint_as_the_sliders_colour`,
+`a_disabled_slider_draws_nothing_under_its_thumb_under_an_apps_glass` and
+`the_focus_ring_comes_from_the_keys_not_a_press_under_an_apps_glass`.
 
 Measured beside the web on 2026-12-10 in Bisim's app (profile
 `n3-kitlook`): the server menu in Persian, dark and light, and in English,
@@ -563,6 +582,14 @@ fork: the same `gpui-component` tests pass (263, the new one included),
 `gpui-base` with the filter and `slider` gives 588 tests with the same nine
 failing and nothing else, and `cargo clippy -p gpui-component --features
 gpui-fast,test-support --lib --tests` is clean.
+
+With N's fourth commit, run on Windows on 2026-12-10 against the fork at
+`2aa517e`: all of `gpui-component`'s lib tests pass (868, the new one
+included, which fails without the change: the ring was still on after
+the press), and `gpui-base` with the filter, `scroll_bounce` and `slider`
+gives 616 tests with the same thirteen failing (the nine and the four
+`scroll_bounce` list tests) and nothing else; `cargo clippy -p
+gpui-component --features gpui-fast,test-support --lib --tests` is clean.
 
 With P and Q, run on Windows on 2026-12-10 against the fork at `ced4a28`:
 `gpui-component`'s tests pass, all 875 of them (P's first five new ones
