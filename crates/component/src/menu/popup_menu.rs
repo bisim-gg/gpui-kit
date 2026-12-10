@@ -509,6 +509,13 @@ impl PopupMenu {
         }
     }
 
+    /// Bisim: the height this menu was last drawn at, none before it was
+    /// first drawn (where [`super::ContextMenu`] places it under an app's
+    /// glass).
+    pub(crate) fn drawn_height(&self) -> Option<Pixels> {
+        Some(self.bounds.size.height).filter(|height| *height > Pixels::ZERO)
+    }
+
     /// Bisim: note that [`super::ContextMenu`] opened this menu, for it and
     /// its submenus (`WebFrame`).
     pub(crate) fn set_context_menu(&mut self, context_menu: bool, cx: &mut Context<Self>) {

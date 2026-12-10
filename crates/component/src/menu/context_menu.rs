@@ -171,39 +171,75 @@ struct DeferredMenu {
     menu: Option<AnyElement>,
 }
 
-/// Bisim: the pointer's corner a menu at it hangs from, the one across both
-/// axes from the menu's own `anchor`, so the menu can turn to the pointer's
-/// other side.
-fn pointer_corner(anchor: Anchor) -> Anchor {
-    anchor
-        .other_side_along(Axis::Horizontal)
-        .other_side_along(Axis::Vertical)
+/// Bisim: how far inside the window the web's `ContextMenu` keeps a menu.
+const WEB_WINDOW_MARGIN: Pixels = px(8.);
+
+/// Bisim: where the web's `ContextMenu` puts the top of a menu `height` tall
+/// opened at a pointer `y` down a window `window_height` tall: under the
+/// pointer where it fits 8px inside the window, else above it where that
+/// fits, else at the window's foot, 8px inside it and over the pointer; never
+/// nearer the window's top than 8px.
+fn web_menu_top(y: Pixels, height: Pixels, window_height: Pixels) -> Pixels {
+    let top = if y + height <= window_height - WEB_WINDOW_MARGIN {
+        y
+    } else if y - height >= WEB_WINDOW_MARGIN {
+        y - height
+    } else {
+        window_height - height - WEB_WINDOW_MARGIN
+    };
+    top.max(WEB_WINDOW_MARGIN)
 }
 
 impl DeferredMenu {
-    fn build_menu(&self, window: &mut Window) -> AnyElement {
+    fn build_menu(&self, window: &mut Window, cx: &mut App) -> AnyElement {
+        // Bisim: under an app's glass, where the menu goes up and down is
+        // worked out from its height, as the web's `ContextMenu` works it
+        // out, and that is known once it has been drawn: on the frame it
+        // opens on it is laid out unseen, and shown on the next.
+        let drawn_height = self.menu_view.read(cx).drawn_height();
+        let unseen = self.web_look && drawn_height.is_none();
+        if unseen {
+            // Drawn again as soon as this frame is done, now measured.
+            let view = window.current_view();
+            cx.defer(move |cx| cx.notify(view));
+        }
+        let mut surface = div()
+            .w(window.bounds().size.width)
+            .h(window.bounds().size.height);
+        if unseen {
+            surface = surface.opacity(0.);
+        }
         deferred(
             anchored().child(
-                div()
-                    .w(window.bounds().size.width)
-                    .h(window.bounds().size.height)
+                surface
                     .on_scroll(|_, _, cx| {
                         cx.stop_propagation();
                     })
                     .child({
                         let menu = anchored();
-                        // Bisim: under an app's glass, hung from the pointer
+                        // Bisim: under an app's glass, as the web's
+                        // `ContextMenu` places one: its top where
+                        // `web_menu_top` puts it (above the pointer near the
+                        // window's foot, at the foot where neither side has
+                        // room), and hung from the pointer's far side across,
                         // so that it turns to the pointer's other side where
-                        // its own has no room, as the web's `ContextMenu`
-                        // does (above the pointer near the window's foot,
-                        // toward the end near its start edge); only where
-                        // neither side has room is it kept inside the window.
-                        // GPUI Kit's own slides it along the window's edge,
-                        // over the pointer.
+                        // its own has no room (toward the end near the start
+                        // edge in Persian). GPUI Kit's own slides it along
+                        // the window's edge, over the pointer.
                         let menu = if self.web_look {
+                            let top = web_menu_top(
+                                self.position.y,
+                                drawn_height.unwrap_or_default(),
+                                window.viewport_size().height,
+                            );
                             menu.attach(
-                                Bounds::new(self.position, gpui::Size::default()),
-                                pointer_corner(self.anchor),
+                                Bounds::new(
+                                    gpui::point(self.position.x, top),
+                                    gpui::Size::default(),
+                                ),
+                                // The same side up and down as the anchor,
+                                // so the menu is never turned that way again.
+                                self.anchor.other_side_along(Axis::Horizontal),
                             )
                         } else {
                             menu.position(self.position)
@@ -259,7 +295,7 @@ impl Element for DeferredMenu {
         if !self.draws.get() {
             return;
         }
-        let mut menu = self.build_menu(window);
+        let mut menu = self.build_menu(window, cx);
         menu.prepaint_as_root(bounds.origin, window.viewport_size().into(), window, cx);
         self.menu = Some(menu);
     }
@@ -883,28 +919,37 @@ mod tests {
         );
     }
 
-    /// Bisim: a window wide menu target, its menu one 100 by 32 row.
-    struct EdgeRoot;
+    /// Bisim: a window wide menu target, its menu one 100px wide row, 32px
+    /// tall or, `tall`, six tenths of the window's height.
+    struct EdgeRoot {
+        tall: bool,
+    }
 
     impl Render for EdgeRoot {
         fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-            div().id("target").size_full().context_menu(|menu, _, _| {
-                menu.item(PopupMenuItem::element(|_, _| {
-                    div()
-                        .debug_selector(|| "edge-row".into())
-                        .w(px(100.))
-                        .h(px(32.))
+            let tall = self.tall;
+            div().id("target").size_full().context_menu(move |menu, _, _| {
+                menu.item(PopupMenuItem::element(move |window, _| {
+                    div().debug_selector(|| "edge-row".into()).w(px(100.)).h(
+                        if tall {
+                            window.viewport_size().height * 0.6
+                        } else {
+                            px(32.)
+                        },
+                    )
                 }))
             })
         }
     }
 
-    /// Bisim: the row of a menu opened 20px from the window's bottom right
-    /// corner, and the pointer.
-    fn menu_by_the_corner(
+    /// Bisim: the row of a menu opened at the pointer `at` gives for the
+    /// window's size, the pointer and the window's size.
+    fn menu_at(
         cx: &mut TestAppContext,
         glass: bool,
-    ) -> (gpui::Bounds<Pixels>, Point<Pixels>) {
+        tall: bool,
+        at: impl FnOnce(gpui::Size<Pixels>) -> Point<Pixels>,
+    ) -> (gpui::Bounds<Pixels>, Point<Pixels>, gpui::Size<Pixels>) {
         cx.update(|cx| {
             cx.set_global(Theme::default());
             super::super::popup_menu::init(cx);
@@ -915,14 +960,14 @@ mod tests {
                 });
             }
         });
-        let (_root, cx) = cx.add_window_view(|_, _| EdgeRoot);
+        let (_root, cx) = cx.add_window_view(|_, _| EdgeRoot { tall });
         let cx: &mut VisualTestContext = cx;
         cx.run_until_parked();
         cx.update(|window, cx| {
             _ = window.draw(cx);
         });
         let viewport = cx.update(|window, _| window.viewport_size());
-        let pointer = point(viewport.width - px(20.), viewport.height - px(20.));
+        let pointer = at(viewport);
         cx.simulate_event(MouseDownEvent {
             button: MouseButton::Right,
             position: pointer,
@@ -934,7 +979,23 @@ mod tests {
         cx.update(|window, cx| {
             _ = window.draw(cx);
         });
-        (cx.debug_bounds("edge-row").expect("the menu is open"), pointer)
+        (
+            cx.debug_bounds("edge-row").expect("the menu is open"),
+            pointer,
+            viewport,
+        )
+    }
+
+    /// Bisim: the row of a menu opened 20px from the window's bottom right
+    /// corner, and the pointer.
+    fn menu_by_the_corner(
+        cx: &mut TestAppContext,
+        glass: bool,
+    ) -> (gpui::Bounds<Pixels>, Point<Pixels>) {
+        let (row, pointer, _) = menu_at(cx, glass, false, |viewport| {
+            point(viewport.width - px(20.), viewport.height - px(20.))
+        });
+        (row, pointer)
     }
 
     /// Bisim: under an app's glass a menu with no room beyond the pointer
@@ -955,9 +1016,36 @@ mod tests {
         assert!(row.bottom() > pointer.y, "{row:?} above {pointer:?}");
     }
 
+    /// Bisim: one with room on neither side of the pointer up and down stays
+    /// at the window's foot, 8px inside it and over the pointer, as the web's
+    /// does, rather than turning up to the window's top.
+    #[gpui::test]
+    fn a_menu_with_no_room_above_or_below_stays_at_the_windows_foot_under_an_apps_glass(
+        cx: &mut TestAppContext,
+    ) {
+        // A little under the middle, where the side above has the less to
+        // spare: it is still too short for the menu.
+        let (row, pointer, viewport) = menu_at(cx, true, true, |viewport| {
+            point(viewport.width / 2., viewport.height * 0.55)
+        });
+        assert!(row.top() < pointer.y && row.bottom() > pointer.y, "{row:?} off {pointer:?}");
+        // The row, then the menu's 6px padding, then 8px to the foot.
+        assert_eq!(row.bottom(), viewport.height - px(8. + 6.), "{row:?} in {viewport:?}");
+    }
+
     #[test]
-    fn a_menu_hangs_from_the_pointers_far_corner() {
-        assert_eq!(pointer_corner(Anchor::TopLeft), Anchor::BottomRight);
-        assert_eq!(pointer_corner(Anchor::TopRight), Anchor::BottomLeft);
+    fn a_menus_top_is_the_webs() {
+        let window = px(800.);
+        // Room under the pointer, 8px inside the window.
+        assert_eq!(web_menu_top(px(100.), px(300.), window), px(100.));
+        assert_eq!(web_menu_top(px(492.), px(300.), window), px(492.));
+        // None under it, 8px inside: above it.
+        assert_eq!(web_menu_top(px(493.), px(300.), window), px(193.));
+        assert_eq!(web_menu_top(px(700.), px(300.), window), px(400.));
+        // Room on neither side: at the foot, 8px inside, over the pointer.
+        assert_eq!(web_menu_top(px(400.), px(443.), window), px(349.));
+        // Never nearer the top than 8px, even taller than the window.
+        assert_eq!(web_menu_top(px(4.), px(100.), window), px(8.));
+        assert_eq!(web_menu_top(px(400.), px(900.), window), px(8.));
     }
 }
