@@ -656,7 +656,11 @@ impl RenderOnce for Button {
         let normal_style = style.normal(self.outline, cx);
         let selected_style = style.selected(self.outline, cx);
         // Bisim: the web's disabled button under an app's glass.
-        let (disabled_style, disabled_opacity) = disabled_look(style, self.outline, cx);
+        let (disabled_style, behind) = disabled_look(style, self.outline, cx);
+        let disabled_instance_style = match behind {
+            Some(behind) => web_dimmed(&instance_style, behind),
+            None => instance_style.clone(),
+        };
         let icon_size = self.icon_size.unwrap_or_else(|| match self.size {
             Size::Size(v) => Size::Size(v * 0.75),
             _ => self.size,
@@ -859,8 +863,7 @@ impl RenderOnce for Button {
                         .text_color(disabled_style.fg)
                         .border_color(disabled_style.border)
                         .shadow_none()
-                        .opacity(disabled_opacity)
-                        .refine_style(&instance_style)
+                        .refine_style(&disabled_instance_style)
                 })
         })
         .when_some(accessibility_label, |this, label| {
@@ -958,17 +961,59 @@ impl RenderOnce for Button {
 /// web's `disabled:opacity-50`.
 const WEB_DISABLED_OPACITY: f32 = 0.5;
 
-/// Bisim: the colours a disabled button is drawn in, and how much of it
-/// shows. Under an app's glass (`styled::web_look`) it keeps its own colours
-/// at half opacity, as Bisim's web app's `Button` does; GPUI Kit's own draws
-/// it in a disabled style of its own (a primary's colour at 15% with a muted
-/// label), fully opaque.
-fn disabled_look(variant: ButtonVariant, outline: bool, cx: &mut App) -> (ButtonVariantStyle, f32) {
-    if crate::styled::web_look(cx) {
-        (variant.normal(outline, cx), WEB_DISABLED_OPACITY)
-    } else {
-        (variant.disabled(outline, cx), 1.)
+/// Bisim: the colours a disabled button is drawn in. Under an app's glass
+/// (`styled::web_look`) it is Bisim's web app's `Button`, its own colours at
+/// half opacity (`disabled:opacity-50`), and the second value is the colour
+/// taken to be behind it; GPUI Kit's own draws it in a disabled style of its
+/// own (a primary's colour at 15% with a muted label), fully opaque.
+///
+/// The web fades the button as one picture, so its label shows at half over
+/// what is behind the button, not over the button's own faded colour. GPUI
+/// has no such fade (an element's opacity reaches each thing drawn in it on
+/// its own), so a primary button's dark label came out olive on its half
+/// lime. The label is drawn instead in the colour the web's ends up as, over
+/// the page's background, and the background and the border at half.
+fn disabled_look(
+    variant: ButtonVariant,
+    outline: bool,
+    cx: &mut App,
+) -> (ButtonVariantStyle, Option<Hsla>) {
+    if !crate::styled::web_look(cx) {
+        return (variant.disabled(outline, cx), None);
     }
+    let behind = Hsla {
+        a: 1.,
+        ..cx.theme().background
+    };
+    let normal = variant.normal(outline, cx);
+    let style = ButtonVariantStyle {
+        bg: normal.bg.opacity(WEB_DISABLED_OPACITY),
+        border: normal.border.opacity(WEB_DISABLED_OPACITY),
+        fg: web_faded(normal.fg, behind),
+        ..normal
+    };
+    (style, Some(behind))
+}
+
+/// Bisim: `color` as the web's half-faded button shows it over `behind`.
+fn web_faded(color: Hsla, behind: Hsla) -> Hsla {
+    behind.blend(color.opacity(WEB_DISABLED_OPACITY))
+}
+
+/// Bisim: an app's own colours on a disabled button (its `bg`, `border_color`
+/// and `text_color`) faded as `disabled_look` fades the button's.
+fn web_dimmed(style: &StyleRefinement, behind: Hsla) -> StyleRefinement {
+    let mut style = style.clone();
+    if let Some(gpui::Fill::Color(background)) = style.background.as_mut() {
+        *background = background.opacity(WEB_DISABLED_OPACITY);
+    }
+    if let Some(border) = style.border_color.as_mut() {
+        *border = border.opacity(WEB_DISABLED_OPACITY);
+    }
+    if let Some(color) = style.text.color.as_mut() {
+        *color = web_faded(*color, behind);
+    }
+    style
 }
 
 struct ButtonVariantStyle {
@@ -1468,8 +1513,8 @@ mod tests {
     ) {
         cx.update(|cx| {
             crate::init(cx);
-            let (kit, kit_opacity) = disabled_look(ButtonVariant::Primary, false, cx);
-            assert_eq!(kit_opacity, 1.);
+            let (kit, behind) = disabled_look(ButtonVariant::Primary, false, cx);
+            assert_eq!(behind, None);
             assert_eq!(kit.fg, cx.theme().muted_foreground.opacity(0.5));
             assert_ne!(kit.fg, ButtonVariant::Primary.normal(false, cx).fg);
 
@@ -1477,12 +1522,31 @@ mod tests {
                 glass: gpui::Glass::default(),
                 tint: gpui::transparent_black(),
             });
-            let (web, web_opacity) = disabled_look(ButtonVariant::Primary, false, cx);
+            let (web, behind) = disabled_look(ButtonVariant::Primary, false, cx);
             let normal = ButtonVariant::Primary.normal(false, cx);
-            assert_eq!(web_opacity, 0.5);
-            assert_eq!(web.fg, normal.fg);
-            assert_eq!(web.bg, normal.bg);
-            assert_eq!(web.border, normal.border);
+            let page = cx.theme().background;
+            assert_eq!(behind, Some(Hsla { a: 1., ..page }));
+            assert_eq!(web.bg, normal.bg.opacity(0.5));
+            assert_eq!(web.border, normal.border.opacity(0.5));
+
+            // The label is half its colour, half the page's: the web's, not
+            // half over the button's own half colour.
+            let black = gpui::black();
+            let white = gpui::white();
+            let label = web_faded(black, white);
+            let grey = gpui::Rgba::from(label);
+            assert!((grey.r - 0.5).abs() < 0.01 && grey.a == 1., "{grey:?}");
+            assert_eq!(web.fg, web_faded(normal.fg, behind.unwrap()));
+
+            // An app's own colours on the button fade with it.
+            let mut own = StyleRefinement::default();
+            own.background = Some(gpui::red().into());
+            own.border_color = Some(gpui::blue());
+            own.text.color = Some(black);
+            let dimmed = web_dimmed(&own, white);
+            assert_eq!(dimmed.background, Some(gpui::red().opacity(0.5).into()));
+            assert_eq!(dimmed.border_color, Some(gpui::blue().opacity(0.5)));
+            assert_eq!(dimmed.text.color, Some(label));
         });
     }
 
