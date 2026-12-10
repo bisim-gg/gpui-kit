@@ -53,8 +53,12 @@ layer, the component layer and a clippy allowance.
 | G | `input: Arrow keys, Home and End as the browser moves them in Bisim's composer` | no: could go upstream as it is |
 | H | `menu: Open a submenu on the left of a menu in a window Bisim's GPUI fork mirrors`, `menu: Let an application draw a submenu's row` | the first yes, the second no |
 | I | `root: Turn GPUI Kit's own right-to-left off in a window Bisim's GPUI fork mirrors` | yes |
-| J | `slider: Grow from the right in a window Bisim's GPUI fork mirrors` | yes |
+| J | `slider: Grow from the right in a window Bisim's GPUI fork mirrors`, `slider: Read the arrow keys by the direction the bar was drawn in` | yes |
 | K | `message_scroller: Let the list glide the fork's smooth wheel, and notify the state only for what it shows`, `message_scroller: Draw the scrollbar, the jump button and the bottom fade in views of their own` | yes |
+| L | `menu: Draw rows and separators as Bisim's web app does under an app's glass` | yes (F's `SurfaceGlass` turns it on) |
+| M | `button: Dim a disabled button to half as Bisim's web app does under an app's glass`, `button: Draw a disabled button's label as the web's faded one` | yes (F's `SurfaceGlass` turns it on) |
+| N | `slider: Draw the track and thumb as Bisim's web app does under an app's glass`, `slider: Draw the web thumb as one disc with its ring as a border`, `slider: Draw nothing under a disabled web slider's thumb` | yes (F's `SurfaceGlass` turns it on) |
+| O | `title_bar: Place what sits under the title bar by the height it was drawn at` | no: could go upstream as it is |
 
 **A.** `crates/base/src/input/base/element.rs`, `layout_lines`. The textarea
 wraps a paragraph itself and shapes each visual row with `shape_line`. With
@@ -228,7 +232,131 @@ minimum on the right, so a click near the left end gave the minimum. The
 bar now notes at prepaint whether its window is mirrored
 (`Window::layout_direction`), and a mirrored slider reads the pointer and
 the arrow keys as a right-to-left one does. Test:
-`a_slider_in_a_mirrored_window_grows_from_the_right`.
+`a_slider_in_a_mirrored_window_grows_from_the_right`. The second commit
+(2026-12-10): the keys read the window's direction where they are handled,
+outside drawing, where `Window::layout_direction` is the window's own, not
+the bar's. A slider in a part of a mirrored window kept left to right
+(`Styled::ltr`, as Bisim's app keeps its volume sliders, as its web app
+does with `dir="ltr"`) was drawn and read by the pointer left to right but
+stepped down by Right; the app took Right and Left itself first
+(`ltr_slider_arrows`). The keys now read what the bar noted at its
+prepaint, as the pointer does. Test:
+`arrow_keys_follow_the_direction_the_slider_was_drawn_in` (Right in a
+mirrored window and in an `ltr` part of one; the second fails without the
+change).
+
+**L, M and N: Bisim's web look under an app's glass.** Bisim's desktop app
+draws its controls as its web app's (shadcn/ui on Tailwind CSS, Radix for
+the slider), and GPUI Kit's own menu rows, disabled buttons and sliders
+were measured against it on 2026-12-10 (headless Chrome at the app's size,
+Persian and English, dark and light). Each change is drawn only where the
+app has set F's `SurfaceGlass`, which only Bisim's desktop app does
+(`styled::web_look`); everywhere else GPUI Kit draws as upstream does. A
+switch of their own would add to GPUI Kit's public API, which the fork
+leaves to its owner, so they follow the one switch the app already sets.
+Lengths are CSS pixels, as the web's are (`px`, not `rems`).
+
+**L.** `crates/component/src/menu/popup_menu.rs` (`render_item`, `render`,
+`RenderOptions::web_look`, the `WEB_*` lengths). The web's menus (its
+`ContextMenu`, its server menu, its `Select` list) have rows that touch,
+each `px-2.5`, inside `p-1` (the `ContextMenu`'s own is `p-1.5`), and a
+separator `mx-1 my-1 h-px` in the border colour. GPUI Kit put 0.125rem
+between rows, so 32px rows stood 34px apart, and drew a 2px separator
+across the whole menu with 0.125rem round it; its rows were 0.5rem from
+their sides inside 0.25rem. Under the glass the rows touch inside 4px,
+10px from their sides, and a separator is a 1px line 4px from the rows and
+the sides; a submenu stands 4px up (it stood 0.25rem up) so its first row
+is level with the row that opened it. The `ContextMenu`'s 6px cannot be
+told from the other menus' 4px here, so a context menu's rows stand 2px
+nearer its edge than the web's. Tests:
+`rows_and_separators_are_the_webs_under_an_apps_glass` and
+`rows_keep_gpui_kits_own_look_without_an_apps_glass`.
+
+**M.** `crates/component/src/button/button.rs` (`disabled_look`,
+`web_faded`, `web_dimmed`). The web's `Button` is `disabled:opacity-50`:
+its own colours at half. GPUI Kit's disabled style is a colour of its own,
+a primary button's at 15% with a muted grey label, fully opaque (on
+Bisim's dark theme 49,57,35 where the web shows 111,135,45). Under the
+glass a disabled button keeps its variant's colours at half. The browser
+fades the button as one picture, so its label ends up half its colour and
+half the page's; GPUI has no such fade (an element's `opacity` reaches
+each thing drawn in it on its own), and the first commit's `opacity(0.5)`
+drew a primary button's dark label at half over the half lime, olive
+(63,76,33 where the web shows 18,21,25). The second commit draws the
+background and the border at half and the label, solid, in the colour the
+web's ends up as over the theme's `background`; the colours an app set on
+the button itself (`bg`, `border_color`, `text_color`) fade the same way.
+Measured in Bisim's Change Password dialog: 111,134,45 and 20,22,27 against
+the web's 111,135,45 and 18,21,25. What an app puts inside a disabled
+button in a colour of its own (an icon given its own colour, a picture) is
+not faded. Test:
+`a_disabled_button_is_its_own_colours_at_half_under_an_apps_glass`.
+
+**N.** `crates/component/src/slider.rs` (`render`, `ThumbRing::new`,
+`web_track`, `web_thumb_offset`, `web_thumb_shadow`). The web's slider is
+an 18px box (`py-1.5`) round a 6px track in its `overlay-5` (white at 16%
+on a dark theme, black on a light one) with the filled part in
+`primary-ink`, and a 16px thumb on the page's colour with a 2px
+`primary-ink` ring and Tailwind's `shadow-sm`, which Radix keeps inside the
+track (flush with its start at the minimum, with its end at the maximum),
+`hover:ring-4 ring-ring/20` and `focus-visible:ring-4 ring-ring/40`, and
+the whole slider at half opacity while disabled. GPUI Kit's track was the
+slider's colour at 20% (darker while pressed), its thumb 1rem with a 1px
+ring at half the slider's colour, centred on the value (half outside the
+track at either end), its hover ring 3px at half the theme's ring, and a
+disabled slider had no thumb. Under the glass the slider is the web's, its
+colours still the theme's `slider.background` and `slider.thumb.background`
+(Bisim's app sets them to the web's `primary-ink` and page colour). The
+thumb is one disc with its ring as a border (the second commit): drawn as a
+disc in the ring's colour with a smaller one inside, a dimmed thumb's inner
+disc took the ring's colour from under it (GPUI fades each thing drawn in a
+dimmed element on its own, the browser the whole thumb at once), 53,62,36
+against the web's 21,23,28 in Bisim's muted Notifications volume at 0,
+26,28,32 after it and 21,23,27 since the third commit. The ring the
+pointer lights stands outside that border, as `ring-4` does: an absolute
+child is placed inside its parent's border. The
+track and the thumb's shadow are as faint as those two colours are: an app
+that draws a slider see-through over a bar of its own (Bisim's voice
+activity threshold) sees no track or shadow come back. A disabled single
+value draws nothing under its thumb (the third commit, from a review the
+same day): its fill runs up to the thumb's start edge and its track from
+the thumb's end edge on (`web_thumb_edges`). With the fill and the track
+under it, the half thumb let them through, as GPUI fades each thing on its
+own and so does any fade the app puts round the slider: Bisim's muted
+Notifications volume at 61 showed 52,62,36 on the thumb's fill side and
+25,27,32 on its track side where the web's is 21,23,28 across, and is
+21,23,27 across now, its fill 58,69,36 as the web's (63,75,42 over the
+track before). A range or a reversed fill, which the app has none of
+disabled, is still drawn whole under its thumbs. Tests:
+`the_thumb_stays_inside_the_track_under_an_apps_glass`,
+`the_webs_track_is_overlay_5_as_faint_as_the_sliders_colour` and
+`a_disabled_slider_draws_nothing_under_its_thumb_under_an_apps_glass`.
+
+Measured beside the web on 2026-12-10 in Bisim's app (profile
+`n3-kitlook`): the server menu in Persian, dark and light, and in English,
+light, rows 32 px apart and separators 9 px from row to row on both sides;
+a channel's menu in Persian, dark, and English, light; Change Password's
+disabled button in Persian, dark and light; the volumes' sliders in Persian,
+dark and light, every edge within a pixel, and the release delay in
+Persian, dark, growing from the right as the web's; the muted Notifications
+volume and the pointer's ring on a volume in Persian, dark.
+
+**O.** `crates/component/src/title_bar.rs` (`DrawnTitleBars`,
+`drawn_height`, `under_drawn_bar`), `dialog/dialog.rs`, `sheet.rs`,
+`notification.rs`. A dialog's backdrop took no press above
+`TITLE_BAR_HEIGHT` (34px), and a sheet's top and a notification's top
+defaulted to it, whatever height an app drew its `TitleBar` at. Bisim's
+app draws it at 32px (the Electron app's strip), so a press just under the
+bar beside a dialog did nothing and a sheet or a notification would stand
+2px low. A `TitleBar` now notes, per window, the height its style gives it
+(pixels or rems; anything else counts as 34px), and the dialog's line, the
+sheet's top and the notification's top follow it. A sheet's or a
+notification's top the app set itself stays where it set it; a window with
+no `TitleBar` keeps 34px. This needs nothing of Bisim's GPUI fork, and a
+34px bar changes nothing. Tests:
+`what_sits_under_the_bar_follows_the_height_it_was_drawn_at` and
+`the_backdrop_takes_presses_from_under_the_bar_as_drawn` (a press at y 33
+beside a dialog closes it under a 32px bar, not under GPUI Kit's own).
 
 **K.** `crates/component/src/message_scroller.rs` (`MessageScrollerState::new`
 and its scroll handler, `set_notify_near_start`, `MessageScroller::render`,
@@ -339,6 +467,25 @@ on its own the rows stand where the thumb put them, and the glide ends).
 All but the first pass without the change too; the drag test fails with
 the chrome's views but without the forwarding.
 
+With L to O and J's second commit, run on Windows on 2026-12-10 against
+the fork at `ed3d133`: `gpui-component`'s `menu::`, `slider`, `button`,
+`title_bar`, `dialog`, `theme`, `scroll` and `message_scroller` tests pass
+(262, the eight new ones included); `gpui-base` with the filter of
+"Testing against Bisim's GPUI fork" and `slider` added gives 588 tests with
+the same nine failing and nothing else (J's new test passes, and fails
+without its change: Right gave 45 for 55 in a part kept left to right).
+`cargo clippy -p gpui-component --features gpui-fast,test-support --lib
+--tests` with the patches is clean, and so is `-p gpui-base --lib`;
+`-p gpui-base --lib --tests` stops at two redundant clones in upstream's
+test code (`resizable/mod.rs:817`, `text/inline.rs:2171`), which none of
+these touch.
+
+At the review of 2026-12-10, with N's third commit, against the same
+fork: the same `gpui-component` tests pass (263, the new one included),
+`gpui-base` with the filter and `slider` gives 588 tests with the same nine
+failing and nothing else, and `cargo clippy -p gpui-component --features
+gpui-fast,test-support --lib --tests` is clean.
+
 ## Not patched
 
 Left to the app, or still open:
@@ -351,7 +498,13 @@ Left to the app, or still open:
   enters a submenu is the one for the side GPUI Kit chose, which can differ
   from where the fork's mirroring draws it.
 - Tooltips, `Select`, date pickers, sheets and notifications were not
-  checked.
+  checked for right to left.
+- Under L, a `ContextMenu` of the web's has 6px round its rows and its
+  other menus 4px; GPUI Kit's `PopupMenu` cannot tell them apart, so the
+  app's context menus stand 2px tighter than the web's.
+- A menu's row radius, its hover colour (GPUI Kit's accent, a grey in
+  Bisim's app, where the web lights a row in its primary colour) and a
+  button's sizes stay GPUI Kit's: decisions of the app's, not the fork's.
 
 ## Using it from the app
 

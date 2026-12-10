@@ -210,6 +210,16 @@ pub struct SurfaceGlass {
 
 impl gpui::Global for SurfaceGlass {}
 
+/// Bisim: whether the app floats GPUI Kit's surfaces in a glass of its own
+/// (`SurfaceGlass`). Only Bisim's desktop app sets it, and there GPUI Kit's
+/// controls take the look of its web app (shadcn/ui on Tailwind CSS): a
+/// menu's rows and separators, a disabled button and a slider. Everywhere
+/// else they are drawn as upstream draws them. A switch of their own would
+/// add to GPUI Kit's public API, so they follow the one the app has set.
+pub(crate) fn web_look(cx: &App) -> bool {
+    cx.has_global::<SurfaceGlass>()
+}
+
 /// Bisim: `fallback` as `this`'s background, or the app's `SurfaceGlass`.
 pub(crate) fn surface_background<T: Styled>(
     this: T,

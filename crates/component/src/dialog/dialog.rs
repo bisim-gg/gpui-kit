@@ -13,7 +13,7 @@ use gpui_base::{ElementExt as _, LogicalStyledExt as _, TextSelectionScopeId, mo
 use rust_i18n::t;
 
 use crate::{
-    ActiveTheme as _, IconName, Sizable as _, StyledExt, TITLE_BAR_HEIGHT, WindowExt as _,
+    ActiveTheme as _, IconName, Sizable as _, StyledExt, WindowExt as _,
     animation::cubic_bezier,
     button::{Button, ButtonVariant, ButtonVariants as _},
     dialog::{DialogContent, DialogDispatchAnchor, DialogTitle},
@@ -755,7 +755,8 @@ impl RenderOnce for Dialog {
                             .focus_handle(self.focus_handle.clone())
                             .close_on_escape(self.props.keyboard && !closing)
                             .close_on_backdrop_press(self.props.overlay_closable && !closing)
-                            .dismiss_below_y(TITLE_BAR_HEIGHT)
+                            // Bisim: under the bar as it was drawn.
+                            .dismiss_below_y(crate::title_bar::drawn_height(window, cx))
                             .when(self.props.overlay && !closing, |this| {
                                 this.backdrop(
                                     div()
@@ -1585,5 +1586,47 @@ pub(crate) mod tests {
                 .filter_map(|quad| quad.background.as_solid().map(|color| color.a))
                 .fold(0.0_f32, f32::max)
         })
+    }
+
+    /// Bisim: a window with a title bar of `height` (GPUI Kit's own with
+    /// `None`) under its dialogs.
+    struct UnderBar(Option<Pixels>);
+
+    impl Render for UnderBar {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            let bar = match self.0 {
+                Some(height) => crate::TitleBar::new().h(height),
+                None => crate::TitleBar::new(),
+            };
+            div().size_full().child(bar)
+        }
+    }
+
+    /// Bisim: the backdrop takes a press from just under the title bar as it
+    /// was drawn: at y 33 under a 32px bar it closes the dialog, and under
+    /// GPUI Kit's own 34px bar it does not.
+    #[gpui::test]
+    fn the_backdrop_takes_presses_from_under_the_bar_as_drawn(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            crate::init(cx);
+            cx.set_reduce_motion(true);
+        });
+        for (bar, closes) in [(None, false), (Some(px(32.)), true)] {
+            let (_, cx) = cx.add_window_view(move |window, cx| {
+                let view = cx.new(|_| UnderBar(bar));
+                crate::Root::new(view, window, cx)
+            });
+            cx.simulate_resize(size(px(1000.), px(800.)));
+            cx.update(|window, cx| window.draw(cx).clear(cx));
+            open(cx, |dialog, _, _| {
+                dialog.title("Under the bar").child("body")
+            });
+            cx.simulate_click(point(px(100.), px(33.)), gpui::Modifiers::default());
+            frame(cx);
+            frame(cx);
+            cx.update(|window, cx| {
+                assert_eq!(!window.has_active_dialog(cx), closes, "bar {bar:?}");
+            });
+        }
     }
 }

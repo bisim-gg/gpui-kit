@@ -561,9 +561,13 @@ pub struct NotificationSettings {
     pub delivery: NotificationDelivery,
 }
 
+/// How far notifications stand from the window's edges, and under the title
+/// bar, by default.
+const NOTIFICATION_OFFSET: Pixels = px(16.);
+
 impl Default for NotificationSettings {
     fn default() -> Self {
-        let offset = px(16.);
+        let offset = NOTIFICATION_OFFSET;
         Self {
             placement: Anchor::TopRight,
             margins: Edges {
@@ -1027,8 +1031,11 @@ impl Render for NotificationList {
     ) -> impl IntoElement {
         let size = window.fully_visible_bounds().size;
         let settings = &cx.theme().notification;
-        let (placement, margins, width) =
+        let (placement, mut margins, width) =
             (settings.placement, settings.margins.clone(), settings.width);
+        // Bisim: under the bar as it was drawn, unless the app chose a top.
+        margins.top =
+            crate::title_bar::under_drawn_bar(margins.top, NOTIFICATION_OFFSET, window, cx);
 
         let groups = self.grouped(cx);
         self.stacks
