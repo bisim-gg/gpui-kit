@@ -1408,14 +1408,10 @@ impl PopupMenu {
         let (to_end, to_start) = match crate::styled::web_look(cx) {
             // Bisim: under an app's glass, `WEB_SUBMENU_GAP` past the row's
             // edge, as the web's `ContextMenu` opens one.
-            true => {
-                let padding = WebFrame::of(self.context_menu, cx.theme().radius).padding;
-                let content_start = padding + WEB_ITEM_PADDING_X;
-                (
-                    bounds.size.width - padding - content_start + WEB_SUBMENU_GAP,
-                    -(WEB_ITEM_PADDING_X + WEB_SUBMENU_GAP),
-                )
-            }
+            true => web_submenu_offsets(
+                bounds.size.width,
+                WebFrame::of(self.context_menu, cx.theme().radius).padding,
+            ),
             false => (
                 bounds.size.width - rems(0.5).to_pixels(rem_size),
                 -rems(1.).to_pixels(rem_size),
@@ -1715,6 +1711,18 @@ impl PopupMenu {
                 }),
         }
     }
+}
+
+/// Bisim: where a submenu opens under an app's glass, from the start of the
+/// open row's content, where its `anchored` element is laid out (the menu's
+/// `padding`, then the row's own side): its left edge toward the end, and its
+/// right edge toward the start, `WEB_SUBMENU_GAP` past the row's edge.
+fn web_submenu_offsets(menu_width: Pixels, padding: Pixels) -> (Pixels, Pixels) {
+    let content_start = padding + WEB_ITEM_PADDING_X;
+    (
+        menu_width - padding - content_start + WEB_SUBMENU_GAP,
+        -(WEB_ITEM_PADDING_X + WEB_SUBMENU_GAP),
+    )
 }
 
 /// Bisim: whether Bisim's GPUI fork lays this window out right to left,
@@ -2118,5 +2126,20 @@ mod tests {
             _ => unreachable!(),
         });
         assert!(late.read_with(cx, |menu, _| menu.context_menu));
+    }
+
+    /// Bisim: a 216px context menu's submenu opens 4px past the open row's
+    /// end, the row standing 6px in and its content 10px further: 198px on
+    /// from that content toward the end, or its right edge 14px back from it
+    /// toward the start; a dropdown's (4px in) 202px on.
+    #[test]
+    fn a_submenu_opens_4px_past_its_row_under_an_apps_glass() {
+        assert_eq!(web_submenu_offsets(px(216.), px(6.)), (px(198.), px(-14.)));
+        assert_eq!(web_submenu_offsets(px(216.), px(4.)), (px(202.), px(-14.)));
+        // The row's end edge: the content start, then the row's width.
+        let (to_end, to_start) = web_submenu_offsets(px(216.), px(6.));
+        let (content_start, row_end) = (px(6. + 10.), px(216. - 6.));
+        assert_eq!(content_start + to_end - row_end, px(4.));
+        assert_eq!(px(6.) - (content_start + to_start), px(4.));
     }
 }
