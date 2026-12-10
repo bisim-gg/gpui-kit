@@ -59,7 +59,7 @@ layer, the component layer and a clippy allowance.
 | M | `button: Dim a disabled button to half as Bisim's web app does under an app's glass`, `button: Draw a disabled button's label as the web's faded one` | yes (F's `SurfaceGlass` turns it on) |
 | N | `slider: Draw the track and thumb as Bisim's web app does under an app's glass`, `slider: Draw the web thumb as one disc with its ring as a border`, `slider: Draw nothing under a disabled web slider's thumb` | yes (F's `SurfaceGlass` turns it on) |
 | O | `title_bar: Place what sits under the title bar by the height it was drawn at` | no: could go upstream as it is |
-| P | `menu: Draw a context menu's frame, its rows' corners and its submenus as Bisim's web app does under an app's glass` | yes (F's `SurfaceGlass` turns it on) |
+| P | `menu: Draw a context menu's frame, its rows' corners and its submenus as Bisim's web app does under an app's glass`, `menu: Work out where a submenu opens under an app's glass in a function of its own, and test it` | yes (F's `SurfaceGlass` turns it on) |
 | Q | `menu: Turn a context menu to the pointer's other side as Bisim's web app does under an app's glass` | yes (F's `SurfaceGlass` turns it on) |
 
 **A.** `crates/base/src/input/base/element.rs`, `layout_lines`. The textarea
@@ -384,8 +384,12 @@ a `Select` without a switch of its own on its public API, so a dropdown's
 stays 4px. Tests: `a_context_menus_rows_are_inside_the_webs_6px_under_an_apps_glass`,
 `a_context_menu_keeps_gpui_kits_own_look_without_an_apps_glass`,
 `the_corners_are_the_webs_on_the_themes_radius`,
-`a_context_menus_submenus_are_drawn_as_it_is` and
-`a_submenu_wired_in_at_render_is_drawn_as_its_context_menu`.
+`a_context_menus_submenus_are_drawn_as_it_is`,
+`a_submenu_wired_in_at_render_is_drawn_as_its_context_menu` and (the
+second commit, `web_submenu_offsets`)
+`a_submenu_opens_4px_past_its_row_under_an_apps_glass`. Only the side a
+submenu opens on first was seen running; the side it turns to, and the
+two of a window the fork mirrors, are worked out and unit tested.
 
 **Q.** `crates/component/src/menu/context_menu.rs` (`DeferredMenu`,
 `pointer_corner`). The web's `ContextMenu` opens toward the reading
@@ -541,8 +545,9 @@ failing and nothing else, and `cargo clippy -p gpui-component --features
 gpui-fast,test-support --lib --tests` is clean.
 
 With P and Q, run on Windows on 2026-12-10 against the fork at `ced4a28`:
-`gpui-component`'s tests pass, all 875 of them (P's five new ones and Q's
-three included; Q's turn is seen against the slide GPUI Kit keeps without
+`gpui-component`'s tests pass, all 875 of them (P's first five new ones
+and Q's three included; P's sixth, from its second commit, passes with the
+other `menu::` tests, 35; Q's turn is seen against the slide GPUI Kit keeps without
 the glass), and `cargo clippy -p gpui-component --features
 gpui-fast,test-support --lib --tests` with the patches is clean. P and Q
 do not touch `gpui-base`.
