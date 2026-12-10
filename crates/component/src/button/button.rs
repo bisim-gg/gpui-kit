@@ -655,7 +655,8 @@ impl RenderOnce for Button {
         let instance_style = base.style().clone();
         let normal_style = style.normal(self.outline, cx);
         let selected_style = style.selected(self.outline, cx);
-        let disabled_style = style.disabled(self.outline, cx);
+        // Bisim: the web's disabled button under an app's glass.
+        let (disabled_style, disabled_opacity) = disabled_look(style, self.outline, cx);
         let icon_size = self.icon_size.unwrap_or_else(|| match self.size {
             Size::Size(v) => Size::Size(v * 0.75),
             _ => self.size,
@@ -858,6 +859,7 @@ impl RenderOnce for Button {
                         .text_color(disabled_style.fg)
                         .border_color(disabled_style.border)
                         .shadow_none()
+                        .opacity(disabled_opacity)
                         .refine_style(&instance_style)
                 })
         })
@@ -949,6 +951,23 @@ impl RenderOnce for Button {
         .when(is_focused && self.focus_ring_enabled, |this| {
             focus_style(this, focus_line, window, cx)
         })
+    }
+}
+
+/// Bisim: how much of a disabled button shows under an app's glass, the
+/// web's `disabled:opacity-50`.
+const WEB_DISABLED_OPACITY: f32 = 0.5;
+
+/// Bisim: the colours a disabled button is drawn in, and how much of it
+/// shows. Under an app's glass (`styled::web_look`) it keeps its own colours
+/// at half opacity, as Bisim's web app's `Button` does; GPUI Kit's own draws
+/// it in a disabled style of its own (a primary's colour at 15% with a muted
+/// label), fully opaque.
+fn disabled_look(variant: ButtonVariant, outline: bool, cx: &mut App) -> (ButtonVariantStyle, f32) {
+    if crate::styled::web_look(cx) {
+        (variant.normal(outline, cx), WEB_DISABLED_OPACITY)
+    } else {
+        (variant.disabled(outline, cx), 1.)
     }
 }
 
@@ -1439,6 +1458,33 @@ mod tests {
     use super::*;
     use crate::IconName;
     use gpui::{linear_color_stop, linear_gradient, px};
+
+    /// Bisim: under an app's glass a disabled button keeps its colours and
+    /// shows at half opacity, as the web's `disabled:opacity-50`; GPUI Kit's
+    /// own keeps its disabled colours, fully opaque.
+    #[gpui::test]
+    fn a_disabled_button_is_its_own_colours_at_half_under_an_apps_glass(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        cx.update(|cx| {
+            crate::init(cx);
+            let (kit, kit_opacity) = disabled_look(ButtonVariant::Primary, false, cx);
+            assert_eq!(kit_opacity, 1.);
+            assert_eq!(kit.fg, cx.theme().muted_foreground.opacity(0.5));
+            assert_ne!(kit.fg, ButtonVariant::Primary.normal(false, cx).fg);
+
+            cx.set_global(crate::SurfaceGlass {
+                glass: gpui::Glass::default(),
+                tint: gpui::transparent_black(),
+            });
+            let (web, web_opacity) = disabled_look(ButtonVariant::Primary, false, cx);
+            let normal = ButtonVariant::Primary.normal(false, cx);
+            assert_eq!(web_opacity, 0.5);
+            assert_eq!(web.fg, normal.fg);
+            assert_eq!(web.bg, normal.bg);
+            assert_eq!(web.border, normal.border);
+        });
+    }
 
     /// A button's announced name is its label, unless it was given one — which
     /// is the case an icon-only button and a row-shaped button both need.
