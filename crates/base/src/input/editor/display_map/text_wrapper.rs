@@ -13,7 +13,7 @@ use std::rc::Rc;
 use wrap_width::{MeasuredWrap, WidthRange};
 
 use gpui::{
-    App, Bounds, ContentMask, Font, LineFragment, Pixels, Point, ShapedLine, Size, TextAlign,
+    App, Bounds, ContentMask, Font, Pixels, Point, ShapedLine, Size, TextAlign,
     Window, point, px, size,
 };
 use ropey::Rope;
@@ -172,6 +172,76 @@ fn measured_wrap(
     measured_wrap_ranges(text, width, wrapping_indent, scratch, |range| {
         measure(&text[range])
     })
+}
+
+/// Wraps a line holding inline elements (`tokens`: byte ranges of `text`, in
+/// order, with their widths) as `layout_token_lines` lays its rows out: each
+/// stretch of text between elements measured on its own (`measure`, shaped
+/// whole, so kerned), each element at its width, and no break inside one.
+///
+/// Bisim (2026-12-11): such a line went through gpui's `LineWrapper`, which
+/// adds up characters shaped one at a time. Since the fork kerns Latin, that
+/// sum is about 1 % wider than the row as drawn, so a row holding an emoji,
+/// a mention or a server emoji broke a word earlier than one without.
+/// Continuation rows keep the first row's indent, as that wrapper's
+/// `SameIndent` did.
+fn token_wrap(
+    text: &str,
+    tokens: &[(Range<usize>, Pixels)],
+    width: Pixels,
+    scratch: &mut WrapScratch,
+    mut measure: impl FnMut(&str) -> Pixels,
+) -> Vec<gpui::Boundary> {
+    // An element's text stands as plain letters for the break search, as in
+    // `LineWrapper::wrap_line`: it stays attached to the words beside it, and
+    // nothing of its own text offers a break.
+    let mut placeholder = text.as_bytes().to_vec();
+    for (range, _) in tokens {
+        placeholder[range.clone()].fill(b'a');
+    }
+    // Whole characters became ASCII letters, so this is still UTF-8.
+    let placeholder = String::from_utf8(placeholder).unwrap_or_else(|_| text.to_owned());
+    let mut boundaries = measured_wrap_ranges(
+        &placeholder,
+        width,
+        WrappingIndent::Same,
+        scratch,
+        |range| {
+            let mut total = px(0.);
+            let mut at = range.start;
+            for (token, token_width) in tokens {
+                if token.end <= range.start {
+                    continue;
+                }
+                if token.start >= range.end {
+                    break;
+                }
+                if at < token.start {
+                    total += measure(&text[at..token.start]);
+                }
+                total += *token_width;
+                at = at.max(token.end);
+            }
+            if at < range.end {
+                total += measure(&text[at..range.end]);
+            }
+            total
+        },
+    )
+    .boundaries;
+    // An element wider than a row is left whole on the row it starts on,
+    // where the search for an oversized word would have cut it.
+    for boundary in &mut boundaries {
+        if let Some((token, _)) = tokens
+            .iter()
+            .find(|(token, _)| token.start < boundary.ix && boundary.ix < token.end)
+        {
+            boundary.ix = token.end;
+        }
+    }
+    boundaries.dedup_by_key(|boundary| boundary.ix);
+    boundaries.retain(|boundary| boundary.ix < text.len());
+    boundaries
 }
 
 /// The break search behind [`measured_wrap`], measuring byte ranges of `text`.
@@ -793,9 +863,6 @@ impl TextWrapper {
         cx: &mut App,
     ) {
         debug_assert!(reuse != Reuse::Widths || edits.len() == 1);
-        let mut line_wrapper = cx
-            .text_system()
-            .line_wrapper(self.font.clone(), self.font_size);
         let metrics = self.inline_metrics.clone();
         let measurements = self.width_measurements.clone();
         if reuse == Reuse::Nothing {
@@ -850,8 +917,7 @@ impl TextWrapper {
         #[cfg(test)]
         let fast_non_ascii = self.fast_non_ascii;
         let mut wrap_line = |line_str: &str, wrap_width: Pixels, line_start: usize| {
-            let mut fragments = Vec::new();
-            let mut offset = 0;
+            let mut tokens: Vec<(Range<usize>, Pixels)> = Vec::new();
             let first = metrics.partition_point(|(r, _)| r.end <= line_start);
             for (range, width) in &metrics[first..] {
                 if range.start >= line_start + line_str.len() {
@@ -865,13 +931,9 @@ impl TextWrapper {
                 {
                     continue;
                 }
-                if offset < range.start {
-                    fragments.push(LineFragment::text(&line_str[offset..range.start]));
-                }
-                fragments.push(LineFragment::element(*width, range.len()));
-                offset = range.end;
+                tokens.push((range, *width));
             }
-            if fragments.is_empty() {
+            if tokens.is_empty() {
                 if let Some(monospace) = &monospace
                     && is_printable_ascii(line_str)
                 {
@@ -902,15 +964,14 @@ impl TextWrapper {
                 }
                 return measured_wrap(line_str, wrap_width, wrapping_indent, &mut scratch, cached);
             }
-            if offset < line_str.len() {
-                fragments.push(LineFragment::text(&line_str[offset..]));
-            }
-            // Inline element widths retain the original wrapper; no safe interval is inferred.
-            MeasuredWrap::uncached(
-                line_wrapper
-                    .wrap_line(&fragments, wrap_width, gpui::IndentAdjustment::SameIndent)
-                    .collect(),
-            )
+            // No safe interval is inferred for a line with inline elements.
+            MeasuredWrap::uncached(token_wrap(
+                line_str,
+                &tokens,
+                wrap_width,
+                &mut scratch,
+                cached,
+            ))
         };
         for (range, new_text) in edits {
             self.update_lines(
@@ -1882,6 +1943,50 @@ mod tests {
             assert_eq!(cursor.row, usize::from(value.ends_with('s')));
             previous = text;
         }
+    }
+
+    /// Characters 10 px each alone, 1 px less for each pair side by side,
+    /// as kerning tightens Latin: "abcd efgh " is 91 px shaped, 100 summed.
+    fn kerned(text: &str) -> Pixels {
+        let count = text.chars().count() as f32;
+        px(count * 10. - (count - 1.).max(0.))
+    }
+
+    #[test]
+    fn a_row_with_an_inline_element_wraps_by_its_kerned_width() {
+        // Bisim (2026-12-11): 91 px of text and a 20 px emoji fit 115 px, where
+        // the characters' sum (100 and 20) broke the row before the emoji.
+        let text = "abcd efgh :smile:";
+        let tokens = [(10..17, px(20.))];
+        let mut scratch = WrapScratch::default();
+        assert!(token_wrap(text, &tokens, px(115.), &mut scratch, kerned).is_empty());
+        // Narrower than that, the row breaks before the emoji's word.
+        let boundaries = token_wrap(text, &tokens, px(105.), &mut scratch, kerned);
+        assert_eq!(boundaries.iter().map(|b| b.ix).collect::<Vec<_>>(), vec![10]);
+    }
+
+    #[test]
+    fn a_row_with_inline_elements_breaks_at_words_and_never_inside_one() {
+        let text = "abcd efgh :smile: ijkl";
+        let tokens = [(10..17, px(20.))];
+        let mut scratch = WrapScratch::default();
+        let breaks: Vec<usize> = token_wrap(text, &tokens, px(60.), &mut scratch, kerned)
+            .iter()
+            .map(|b| b.ix)
+            .collect();
+        assert_eq!(breaks, vec![5, 10, 18]);
+        // An element wider than a row stays whole on the row it starts on.
+        let text = "ab :smile: cd";
+        let tokens = [(3..10, px(100.))];
+        let breaks: Vec<usize> = token_wrap(text, &tokens, px(50.), &mut scratch, kerned)
+            .iter()
+            .map(|b| b.ix)
+            .collect();
+        assert!(
+            breaks.iter().all(|&ix| ix <= 3 || ix >= 10),
+            "a break inside the element: {breaks:?}"
+        );
+        assert!(breaks.contains(&3), "{breaks:?}");
     }
 
     #[test]

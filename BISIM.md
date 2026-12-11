@@ -61,6 +61,7 @@ layer, the component layer and a clippy allowance.
 | O | `title_bar: Place what sits under the title bar by the height it was drawn at` | no: could go upstream as it is |
 | P | `menu: Draw a context menu's frame, its rows' corners and its submenus as Bisim's web app does under an app's glass`, `menu: Work out where a submenu opens under an app's glass in a function of its own, and test it` | yes (F's `SurfaceGlass` turns it on) |
 | Q | `menu: Turn a context menu to the pointer's other side as Bisim's web app does under an app's glass`, `menu: Keep a context menu with no room above or below the pointer at the window's foot, as Bisim's web app does under an app's glass (Q, second commit)` | yes (F's `SurfaceGlass` turns it on) |
+| R | `input: Wrap a row holding inline elements by the width it is drawn at, as a row without them` | no: could go upstream as it is |
 
 **A.** `crates/base/src/input/base/element.rs`, `layout_lines`. The textarea
 wraps a paragraph itself and shapes each visual row with `shape_line`. With
@@ -601,6 +602,30 @@ do not touch `gpui-base`. With Q's second commit, at the review the same
 day: all 877 pass (Q's two new ones included, its first commit's
 `a_menu_hangs_from_the_pointers_far_corner` gone), and the same clippy run
 is clean.
+
+**R.** `crates/base/src/input/editor/display_map/text_wrapper.rs`,
+`token_wrap` (2026-12-11). A paragraph holding an inline element (Bisim's
+emoji, mentions and server emoji are tokens) was wrapped by gpui's
+`LineWrapper`, which adds up characters shaped one at a time, while a
+paragraph without one is wrapped by the measured search, which shapes the
+row's text whole, and `layout_token_lines` draws a token row's text in
+whole stretches between its elements. Since Bisim's fork kerns Latin, the
+per character sum is about 1 % wider than the drawn row, so typing an emoji
+into an English line that just fit moved its last word to the next row
+(the web's box wraps by real widths). The token row now goes through the
+same measured search, each stretch between elements measured whole as it
+is drawn and each element at its width, on the text with each element's
+bytes as letters (as `wrap_line` did, so an element stays attached to the
+words beside it and offers no break of its own); a break the oversized
+word search puts inside an element wider than a row moves to its end.
+Continuation rows keep `SameIndent`, as before. Tests:
+`a_row_with_an_inline_element_wraps_by_its_kerned_width` (91 px of text
+and a 20 px element in 115 px stay one row, where the old sum, 120 px,
+broke it) and
+`a_row_with_inline_elements_breaks_at_words_and_never_inside_one`. Run on
+Windows on 2026-12-11 against the fork at `c4df2ab`: `gpui-base` with the
+filter and `scroll_bounce` gives the same thirteen failing as before and
+nothing else, the two new tests passing.
 
 ## Not patched
 
