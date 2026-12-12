@@ -751,7 +751,12 @@ negative width for a range read right to left). A server emoji's
 to right; the paragraph's direction is read from the masked line too, for
 its alignment (`start_align`, through `InputLine::direction`) and for the
 arrow keys (`bidi_line`, C and G). Rows of text alone, and inputs that
-draw no elements, are untouched. Tests (`inline_line.rs`):
+draw no elements, are laid out as before. No public API is added or
+changed in shape, but one answers differently for every input:
+`InputBaseState::range_to_bounds` gives a box from a range's leftmost end
+to its rightmost, where a range whose start lies right of its end (one
+read right to left, or one over two rows) gave a negative width. Tests
+(`inline_line.rs`):
 `a_persian_line_reads_from_the_right_around_its_chips_with_its_spaces`,
 `latin_words_keep_a_mention_between_them_in_a_persian_line`,
 `a_persian_stretch_in_an_english_line_reads_from_its_right` (and an
@@ -775,7 +780,11 @@ the pieces of four lines, Persian, mixed and English, add up to within
 half a pixel of what R measures, so a row breaks where it is drawn to
 fit). Run on Windows on 2026-12-12 against the fork at `c4df2ab`:
 `gpui-base` with the filter of S gives 661 passing and the fourteen
-failing listed under S, and nothing else.
+failing listed under S, and nothing else; `gpui-component`'s lib tests
+pass (882); `cargo clippy -p gpui-base --features gpui-fast,test-support
+--lib --tests` reports only two `redundant_clone` errors in files W does
+not touch (`resizable/mod.rs` and `text/inline.rs`, upstream's since
+`v0.11.0`), and is clean with that lint allowed.
 
 ## Not patched
 
