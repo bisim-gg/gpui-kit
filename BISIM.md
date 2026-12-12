@@ -65,6 +65,7 @@ layer, the component layer and a clippy allowance.
 | S | `text_selection: Write the window's selection state in the layer's prepaint only the first time` | no: could go upstream as it is |
 | T | `input: Let an application give a field's placeholder its own colour` | no: could go upstream as it is |
 | U | `menu: Let an application draw a button's menu with a context menu's frame under an app's glass` | yes (F's `SurfaceGlass` turns it on) |
+| V | `button: Light a ghost button in the whole accent as Bisim's web app does under an app's glass` | yes (F's `SurfaceGlass` turns it on) |
 
 **A.** `crates/base/src/input/base/element.rs`, `layout_lines`. The textarea
 wraps a paragraph itself and shapes each visual row with `shape_line`. With
@@ -688,6 +689,19 @@ and without the glass nothing changes. Tests:
 `a_menu_asked_for_a_context_menus_frame_is_drawn_as_one` (its row 6px in
 from the frame's top and 16px from its side, its submenu marked) and
 `a_menu_not_asked_for_a_context_menus_frame_keeps_a_lists` (4px and 14px).
+Run with T (above).
+
+**V.** `crates/component/src/button/button.rs`, `hovered` and `active`
+(2026-12-12). GPUI Kit's ghost button takes half the accent under the
+pointer in dark (shadcn/ui's `dark:hover:bg-accent/50`) and the button's
+active colour while pressed. Bisim's web app's `ghost` is
+`hover:bg-accent` in both modes and has no pressed colour of its own, so
+in dark its hover was darker than the web's (Report a bug's Cancel over
+the dialog: 30,33,40 against the web's 38,42,51, the accent itself). Under
+an app's glass (`styled::web_look`, as M) the hover is the whole accent in
+dark too, and a press keeps it; without the glass nothing changes. Test:
+`a_ghost_button_takes_the_whole_accent_under_an_apps_glass` (dark: half
+and the active colour without the glass, the accent for both with it).
 Run with T (above).
 
 ## Not patched
