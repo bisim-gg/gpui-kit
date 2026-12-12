@@ -633,7 +633,15 @@ nothing else, the two new tests passing.
 
 **W.** `crates/base/src/input/base/movement.rs`, `arrows_mirrored`,
 `reads_rtl_at` and `text_reads_rtl` (2026-12-10; letters S to V are
-taken on `kit/n11-api`, which runs at the same time). A masked field (a
+taken on `kit/n11-api`, which runs at the same time, and since its
+`cc03210b` of 2026-12-12 W too, so W to Z here take new letters when the
+two branches meet. That W reads a line's direction with its elements as
+neutrals (`bidi_line`, `masked_line`, a row's `direction` for
+`start_align`), as Z does, and takes the token site's indent as X's
+first part does: the merge keeps one of each. It lays out every row of a
+line holding an element by its bidi pieces, the rows without one too, as
+inline rows with no tab widened, so Y's text rows stay for those). A
+masked field (a
 password) draws bullets, laid out left to right, but C read the arrows'
 direction from the hidden text: a Persian password mirrored them, so Left
 moved the caret right on screen (from the end it did not move at all)
