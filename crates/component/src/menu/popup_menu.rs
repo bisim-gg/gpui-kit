@@ -556,6 +556,19 @@ impl PopupMenu {
         self
     }
 
+    /// Bisim: under an app's glass (`SurfaceGlass`), draw this menu and its
+    /// submenus with a context menu's frame though no [`super::ContextMenu`]
+    /// opened it: a button's menu (a [`super::DropdownMenu`]), as Bisim's
+    /// web app draws a button's menu with its `ContextMenu` (`p-1.5`,
+    /// `rounded-xl`, its submenus as wide apart). Without it a dropdown
+    /// keeps a select list's frame (`p-1`, `rounded-lg`); a menu a
+    /// [`super::ContextMenu`] opens always has a context menu's. Without
+    /// the glass nothing changes.
+    pub fn context_menu_frame(mut self, context_menu: bool) -> Self {
+        self.context_menu = context_menu;
+        self
+    }
+
     /// Set the side to show check icon, default is `Side::Left`.
     pub fn check_side(mut self, side: Side) -> Self {
         self.check_side = side;
@@ -2068,6 +2081,73 @@ mod tests {
         let [one, two, _] = menu_rows(cx, false, true);
         assert_eq!(one.origin, gpui::point(px(4. + 8.), px(4.)));
         assert_eq!(two.top() - one.bottom(), px(2.));
+    }
+
+    /// Bisim: a button's menu asked for a context menu's frame
+    /// (`context_menu_frame`, public) is drawn as one under an app's glass,
+    /// its rows inside 6px, and so are the submenus it opens; one not asked
+    /// stays inside a select list's 4px (below).
+    #[gpui::test]
+    fn a_menu_asked_for_a_context_menus_frame_is_drawn_as_one(cx: &mut gpui::TestAppContext) {
+        cx.update(crate::init);
+        cx.update(|cx| {
+            cx.set_global(crate::SurfaceGlass {
+                glass: gpui::Glass::default(),
+                tint: gpui::transparent_black(),
+            })
+        });
+        let row = |name: &'static str| {
+            PopupMenuItem::element(move |_, _| {
+                div()
+                    .debug_selector(move || name.into())
+                    .w(px(100.))
+                    .h(px(32.))
+            })
+        };
+        let (menu, cx) = cx.add_window_view(move |window, cx| {
+            PopupMenu::new(cx)
+                .context_menu_frame(true)
+                .item(row("asked-row"))
+                .submenu("More", window, cx, |menu, _, _| {
+                    menu.item(PopupMenuItem::new("One"))
+                })
+        });
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        assert_eq!(
+            cx.debug_bounds("asked-row").unwrap().origin,
+            gpui::point(px(6. + 10.), px(6.))
+        );
+        let submenu = menu.read_with(cx, |menu, _| match &menu.menu_items[1] {
+            PopupMenuItem::Submenu { menu, .. } => menu.clone(),
+            _ => unreachable!(),
+        });
+        assert!(submenu.read_with(cx, |menu, _| menu.context_menu));
+    }
+
+    #[gpui::test]
+    fn a_menu_not_asked_for_a_context_menus_frame_keeps_a_lists(cx: &mut gpui::TestAppContext) {
+        cx.update(crate::init);
+        cx.update(|cx| {
+            cx.set_global(crate::SurfaceGlass {
+                glass: gpui::Glass::default(),
+                tint: gpui::transparent_black(),
+            })
+        });
+        let (_, cx) = cx.add_window_view(move |_, cx| {
+            PopupMenu::new(cx)
+                .context_menu_frame(false)
+                .item(PopupMenuItem::element(|_, _| {
+                    div()
+                        .debug_selector(|| "plain-row".into())
+                        .w(px(100.))
+                        .h(px(32.))
+                }))
+        });
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        assert_eq!(
+            cx.debug_bounds("plain-row").unwrap().origin,
+            gpui::point(px(4. + 10.), px(4.))
+        );
     }
 
     /// Bisim: the corners are the web's Tailwind ones on the theme's radius

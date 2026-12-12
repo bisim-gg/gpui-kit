@@ -64,6 +64,7 @@ layer, the component layer and a clippy allowance.
 | R | `input: Wrap a row holding inline elements by the width it is drawn at, as a row without them` | no: could go upstream as it is |
 | S | `text_selection: Write the window's selection state in the layer's prepaint only the first time` | no: could go upstream as it is |
 | T | `input: Let an application give a field's placeholder its own colour` | no: could go upstream as it is |
+| U | `menu: Let an application draw a button's menu with a context menu's frame under an app's glass` | yes (F's `SurfaceGlass` turns it on) |
 
 **A.** `crates/base/src/input/base/element.rs`, `layout_lines`. The textarea
 wraps a paragraph itself and shapes each visual row with `shape_line`. With
@@ -673,6 +674,22 @@ Windows on 2026-12-12 against the fork at `c4df2ab`: all of
 included), and `gpui-base` gives the failures listed under S and nothing
 else.
 
+**U.** `crates/component/src/menu/popup_menu.rs` (2026-12-12). Under P a
+menu takes the web's `ContextMenu` frame (`p-1.5`, `rounded-xl`, its
+submenus 6px in) only when GPUI Kit's `ContextMenu` opened it; a menu a
+button opens through `DropdownMenu` keeps a select list's (`p-1`,
+`rounded-lg`). Bisim's web app opens a button's menu (a channel's bell,
+the message box's +, a role's More) with its `ContextMenu`, so those stood
+2px tighter and with smaller corners than the web's.
+`PopupMenu::context_menu_frame(bool)` (public, additive, opt-in) asks for
+a context menu's frame; the submenus follow it as they follow a context
+menu's (P). A menu `ContextMenu` opens has it whatever the switch says,
+and without the glass nothing changes. Tests:
+`a_menu_asked_for_a_context_menus_frame_is_drawn_as_one` (its row 6px in
+from the frame's top and 16px from its side, its submenu marked) and
+`a_menu_not_asked_for_a_context_menus_frame_keeps_a_lists` (4px and 14px).
+Run with T (above).
+
 ## Not patched
 
 Left to the app, or still open:
@@ -686,11 +703,9 @@ Left to the app, or still open:
   from where the fork's mirroring draws it.
 - Tooltips, `Select`, date pickers, sheets and notifications were not
   checked for right to left.
-- Under P, a menu a button opens through `DropdownMenu` keeps 4px round
-  its rows, the web's `Select`'s, where a button's menu of the web's is
-  its `ContextMenu` with 6px: telling them apart needs a switch on GPUI
-  Kit's public API. `DropdownMenu` also takes no gap, so a dropdown hangs
-  0.25rem under its trigger's corner with its frame outside that corner.
+- `DropdownMenu` takes no gap, so a dropdown hangs 0.25rem under its
+  trigger's corner with its frame outside that corner (U gives a button's
+  menu the web's frame, not its place).
 - A menu's hover colour (GPUI Kit's accent, a grey in Bisim's app, where
   the web lights a row in its primary colour) and a button's sizes stay
   GPUI Kit's: decisions of the app's, not the fork's.
