@@ -1470,7 +1470,11 @@ impl LineLayout {
     pub(crate) fn start_align(&self) -> TextAlign {
         // Bisim: the paragraph's own direction when it was given (`reads_rtl`).
         if let Some(rtl) = self.reads_rtl {
-            return if rtl { TextAlign::Right } else { TextAlign::Left };
+            return if rtl {
+                TextAlign::Right
+            } else {
+                TextAlign::Left
+            };
         }
         let direction = self
             .wrapped_lines
@@ -2746,11 +2750,18 @@ mod tests {
             row
         };
         let mut persian = LineLayout::new()
-            .inline_lines(smallvec::smallvec![row("   سلام دنیا", 90.), row("خوبی", 80.)])
+            .inline_lines(smallvec::smallvec![
+                row("   سلام دنیا", 90.),
+                row("خوبی", 80.)
+            ])
             .wrap_indent(px(20.));
         persian.align = persian.start_align();
         assert_eq!(persian.align, TextAlign::Right);
-        assert_eq!(persian.row_x(0, px(100.)), px(10.), "the first row by its own width");
+        assert_eq!(
+            persian.row_x(0, px(100.)),
+            px(10.),
+            "the first row by its own width"
+        );
         assert_eq!(persian.row_x(1, px(100.)), px(0.), "100 - 80 - 20");
         assert!(persian.row_x(1, px(100.)) + px(80.) <= px(100.));
 

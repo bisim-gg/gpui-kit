@@ -4967,9 +4967,7 @@ mod tests {
     /// Bisim: a Persian paragraph that starts with spaces and wraps keeps
     /// every row inside the box, the indent on the right, where they start.
     #[gpui::test]
-    fn a_right_to_left_paragraph_with_leading_spaces_wraps_inside_the_box(
-        cx: &mut TestAppContext,
-    ) {
+    fn a_right_to_left_paragraph_with_leading_spaces_wraps_inside_the_box(cx: &mut TestAppContext) {
         cx.update(crate::init);
         let text = "   این پاراگراف با سه فاصله شروع می‌شود و آن‌قدر بلند است که به سطر بعد برود";
         let (view, cx) = cx.add_window_view(move |window, cx| {
@@ -5018,8 +5016,8 @@ mod tests {
     ) {
         use crate::input::{InlineToken, InputContent};
         cx.update(crate::init);
-        let paragraph = "سلام Bisim دنیا Desktop خوب Native است Window پیام Kit متن Text سطر Row "
-            .repeat(2);
+        let paragraph =
+            "سلام Bisim دنیا Desktop خوب Native است Window پیام Kit متن Text سطر Row ".repeat(2);
         let text = format!("@a\n{}\na\tb", paragraph.trim_end());
         let value = text.clone();
         let (view, cx) = cx.add_window_view(move |window, cx| {

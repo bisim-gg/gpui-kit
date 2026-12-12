@@ -13379,7 +13379,10 @@ mod tests {
         place(&mut cx, true, end, end);
         assert!(input.read_with(&cx, |state, cx| state.arrows_mirrored(cx)));
         let blanked = format!("{}سلام", " ".repeat(emoji.len()));
-        assert_eq!(input.read_with(&cx, |state, _| state.line_for_direction(0)), blanked);
+        assert_eq!(
+            input.read_with(&cx, |state, _| state.line_for_direction(0)),
+            blanked
+        );
         // Right moves back toward the line's start, as in a Persian line.
         cx.update(|window, cx| input.update(cx, |s, cx| s.right(&MoveRight, window, cx)));
         assert_eq!(cursor(&mut cx), end - 2);
@@ -13393,7 +13396,10 @@ mod tests {
         // As text, the Latin `<:smile:123>` comes first: left to right.
         place(&mut cx, false, end, end);
         assert!(!input.read_with(&cx, |state, cx| state.arrows_mirrored(cx)));
-        assert_eq!(input.read_with(&cx, |state, _| state.line_for_direction(0)), text);
+        assert_eq!(
+            input.read_with(&cx, |state, _| state.line_for_direction(0)),
+            text
+        );
     }
 
     /// Bisim: the byte offset of each character boundary of `text`, by
