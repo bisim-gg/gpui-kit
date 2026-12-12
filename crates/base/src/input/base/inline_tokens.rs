@@ -260,6 +260,27 @@ impl<M: InputModeKind> InputBaseState<M> {
             .as_ref()
             .map_or(&[], |store| &store.spans)
     }
+    /// Bisim: buffer line `row` as its direction is read, each token shown
+    /// there blanked to spaces of the same length (so offsets still hold): a
+    /// token is drawn as an element, a picture or a chip, not as its text,
+    /// and a server emoji's `<:name:id>` made a Persian line after it read
+    /// left to right. The line as it is when no token is shown.
+    pub(super) fn line_for_direction(&self, row: usize) -> String {
+        use crate::input::RopeExt as _;
+        let mut line: String = self.text.slice_line(row).into();
+        if !self.tokens_visible() {
+            return line;
+        }
+        let start = self.text.line_start_offset(row);
+        let end = start + line.len();
+        let spans = self.token_spans();
+        let first = spans.partition_point(|s| s.range.end <= start);
+        for span in spans[first..].iter().take_while(|s| s.range.start < end) {
+            let local = span.range.start.max(start) - start..span.range.end.min(end) - start;
+            line.replace_range(local.clone(), &" ".repeat(local.len()));
+        }
+        line
+    }
     pub(super) fn token_boundary(&self, offset: usize, bias: sum_tree::Bias) -> usize {
         let spans = self.token_spans();
         let ix = spans.partition_point(|s| s.range.end <= offset);

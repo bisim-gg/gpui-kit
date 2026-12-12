@@ -65,6 +65,7 @@ layer, the component layer and a clippy allowance.
 | W | `input: Arrow keys in a masked field go the way its bullets do` | no: could go upstream as it is |
 | X | `input: Indent a right-to-left paragraph's continuation rows from the right, by its spaces' width` | no: could go upstream as it is |
 | Y | `input: Lay out a row without inline elements as a row of a text without them, once any line holds one` | yes (A's direction) |
+| Z | `input: Read a line's direction without its inline elements' text` | no for the arrows; the shaping of Y's rows yes |
 
 **A.** `crates/base/src/input/base/element.rs`, `layout_lines`. The textarea
 wraps a paragraph itself and shapes each visual row with `shape_line`. With
@@ -685,6 +686,28 @@ glyphs in text order, so the direction itself was seen in Bisim's app).
 It failed before (the last caret of a row at the row's width, the tab
 not widened). Run on Windows on 2026-12-12 against the fork at
 `f9e7878`: `gpui-base -- input::` 503 pass and the same eight fail.
+
+**Z.** `crates/base/src/input/base/inline_tokens.rs`
+(`line_for_direction`), `movement.rs` (`arrows_mirrored`, `reads_rtl_at`,
+`text_reads_rtl`), `element.rs` (`layout_token_lines`) and
+`text_wrapper.rs` (`LineLayout::reads_rtl`, read by `start_align`),
+2026-12-10. An inline element's text is what the box holds, not what it
+draws: Bisim's server emoji is `<:name:id>` drawn as a picture. C, G and
+`start_align` read a line's direction from its text, so a Persian line
+that started with a server emoji read left to right: aligned left, its
+arrows not mirrored, a selection collapsing as in an English line, where
+the web's box (a picture, no text) reads it right to left. A line's
+direction is now read with each shown element's bytes as spaces, the
+same length so offsets hold, for the arrows, the selection's collapse,
+the alignment (`layout_token_lines` gives it to the line's layout) and
+the direction Y shapes the line's other rows with. A mention chip's text
+(`<@id>`) holds no letter and read the same either way; elements that
+are not shown (a masked field, a secret presentation) read as text, as
+they are drawn. Tests: `test_a_line_reads_without_its_tokens_text` and
+`a_line_starting_with_a_token_is_aligned_by_its_own_text` (each failed
+before: not mirrored, aligned left). Run on Windows on 2026-12-12 against
+the fork at `f9e7878`: `gpui-base -- input::` 505 pass and the same eight
+fail.
 
 ## Not patched
 

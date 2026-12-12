@@ -1408,6 +1408,10 @@ pub(crate) struct LineLayout {
     pub(crate) longest_width: Pixels,
     /// The edge this line's rows are aligned to.
     pub(crate) align: TextAlign,
+    /// Bisim: whether the paragraph reads right to left, when its rows'
+    /// text does not tell it ([`Self::start_align`]): a row's inline
+    /// elements are drawn as elements, not as their text.
+    pub(crate) reads_rtl: Option<bool>,
     pub(crate) whitespace_indicators: Option<WhitespaceIndicators>,
     /// Whitespace indicators: (line_index, x_position, the tab's width, or `None` for a space)
     pub(crate) whitespace_chars: Vec<(usize, Pixels, Option<Pixels>)>,
@@ -1422,6 +1426,7 @@ impl LineLayout {
             len: 0,
             longest_width: px(0.),
             align: TextAlign::Left,
+            reads_rtl: None,
             wrapped_lines: SmallVec::new(),
             wrap_indent: px(0.),
             whitespace_chars: Vec::new(),
@@ -1433,6 +1438,13 @@ impl LineLayout {
     /// Record whether any run of this line carries a background color.
     pub(crate) fn with_background(mut self, has_background: bool) -> Self {
         self.has_background = has_background;
+        self
+    }
+
+    /// Bisim: whether the paragraph reads right to left, read from its
+    /// text with its inline elements left out, for [`Self::start_align`].
+    pub(crate) fn reads_rtl(mut self, rtl: bool) -> Self {
+        self.reads_rtl = Some(rtl);
         self
     }
 
@@ -1456,6 +1468,10 @@ impl LineLayout {
     /// The edge a paragraph starts at: the right for one whose first strong
     /// character reads right to left (UAX #9, P2 and P3), else the left.
     pub(crate) fn start_align(&self) -> TextAlign {
+        // Bisim: the paragraph's own direction when it was given (`reads_rtl`).
+        if let Some(rtl) = self.reads_rtl {
+            return if rtl { TextAlign::Right } else { TextAlign::Left };
+        }
         let direction = self
             .wrapped_lines
             .iter()

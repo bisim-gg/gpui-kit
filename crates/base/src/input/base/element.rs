@@ -2646,7 +2646,13 @@ impl<M: InputModeKind, R: EditorLineNumberRenderer> TextElement<M, R> {
             .map(|&row| {
                 let line_start = state.text.line_start_offset(row);
                 let text: String = state.text.slice_line(row).into();
-                let row_direction = paragraph_direction(&text);
+                // Bisim: the line's direction without its tokens' text, which
+                // is drawn as elements (`line_for_direction`): a Persian line
+                // after a server emoji's `<:name:id>` reads right to left.
+                let reads =
+                    unicode_bidi::get_base_direction(state.line_for_direction(row).as_str());
+                let reads_rtl = reads == unicode_bidi::Direction::Rtl;
+                let row_direction = paragraph_direction(reads);
                 let ranges = if state.is_single_line() {
                     smallvec::smallvec![0..text.len()]
                 } else {
@@ -2753,6 +2759,7 @@ impl<M: InputModeKind, R: EditorLineNumberRenderer> TextElement<M, R> {
                 LineLayout::new()
                     .inline_lines(lines)
                     .wrap_indent(wrap_indent)
+                    .reads_rtl(reads_rtl)
             })
             .collect()
     }
@@ -4574,11 +4581,12 @@ fn placeholder_line_runs<'a>(
     result
 }
 
-/// Bisim: the base direction a paragraph's rows are shaped with, its first
-/// strong character's (`TextStyleRefinement::text_direction`, the fork's),
-/// as `layout_lines` takes it; `None` for a paragraph with none.
-fn paragraph_direction(text: &str) -> Option<gpui::TextStyleRefinement> {
-    match unicode_bidi::get_base_direction(text) {
+/// Bisim: the base direction a paragraph's rows are shaped with, from its
+/// first strong character's (`unicode_bidi::get_base_direction`), as
+/// `layout_lines` takes it (`TextStyleRefinement::text_direction`, the
+/// fork's); `None` for a paragraph with none.
+fn paragraph_direction(reads: unicode_bidi::Direction) -> Option<gpui::TextStyleRefinement> {
+    match reads {
         unicode_bidi::Direction::Rtl => Some(gpui::TextDirection::Rtl),
         unicode_bidi::Direction::Ltr => Some(gpui::TextDirection::Ltr),
         unicode_bidi::Direction::Mixed => None,
@@ -5063,6 +5071,48 @@ mod tests {
             for (with_token, plain) in with_token.iter().zip(&plain) {
                 assert_eq!(with_token, plain, "laid out as without the token");
             }
+        });
+    }
+
+    /// Bisim: a Persian line that starts with a token whose text is Latin (a
+    /// server emoji's `<:name:id>`, drawn as a picture) starts at the right,
+    /// as the line reads without the token's text; a line of Latin after one
+    /// stays on the left.
+    #[gpui::test]
+    fn a_line_starting_with_a_token_is_aligned_by_its_own_text(cx: &mut TestAppContext) {
+        use crate::input::{InlineToken, InputContent};
+        cx.update(crate::init);
+        let emoji = "<:smile:123>";
+        let text = format!("{emoji}سلام دنیا\n{emoji}hello");
+        let value = text.clone();
+        let (view, cx) = cx.add_window_view(move |window, cx| {
+            ScaledTextareaHarness(cx.new(|cx| {
+                crate::input::TextareaState::new(window, cx)
+                    .rows(4)
+                    .default_value(value)
+            }))
+        });
+        let field = view.read_with(cx, |view, _| view.0.clone());
+        let second = text.find('\n').unwrap() + 1;
+        field.update(cx, |state, cx| {
+            let content = InputContent::new(text.clone())
+                .with_token(0..emoji.len(), InlineToken::new("e", emoji))
+                .and_then(|content| {
+                    content.with_token(second..second + emoji.len(), InlineToken::new("e", emoji))
+                })
+                .unwrap();
+            state.set_tokens(content, cx).unwrap();
+        });
+        for _ in 0..2 {
+            cx.update(|window, cx| {
+                window.refresh();
+                window.draw(cx).clear(cx);
+            });
+        }
+        field.read_with(cx, |state, _| {
+            let layout = state.last_layout.as_ref().unwrap();
+            assert_eq!(layout.lines[0].align, TextAlign::Right);
+            assert_eq!(layout.lines[1].align, TextAlign::Left);
         });
     }
 

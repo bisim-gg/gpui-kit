@@ -305,9 +305,10 @@ impl<M: InputModeKind> InputBaseState<M> {
         }
         // Bisim: the paragraph the caret is in decides, by its first strong
         // character, as `LineLayout::start_align` aligns it; one with no
-        // strong character follows the layout direction.
+        // strong character follows the layout direction. A token's text
+        // does not count (`line_for_direction`).
         let row = self.text.offset_to_point(self.cursor()).row;
-        let line: String = self.text.slice_line(row).into();
+        let line = self.line_for_direction(row);
         match unicode_bidi::get_base_direction(line.as_str()) {
             unicode_bidi::Direction::Rtl => true,
             unicode_bidi::Direction::Ltr => false,
@@ -363,7 +364,7 @@ impl<M: InputModeKind> InputBaseState<M> {
             return false;
         }
         let point = self.text.offset_to_point(offset);
-        let line: String = self.text.slice_line(point.row).into();
+        let line = self.line_for_direction(point.row);
         let bidi = unicode_bidi::BidiInfo::new(&line, None);
         let Some(paragraph) = bidi.paragraphs.first() else {
             return false;
@@ -384,7 +385,7 @@ impl<M: InputModeKind> InputBaseState<M> {
         }
         (0..self.text.lines_len())
             .map(|row| {
-                let line: String = self.text.slice_line(row).into();
+                let line = self.line_for_direction(row);
                 unicode_bidi::get_base_direction(line.as_str())
             })
             .find(|direction| *direction != unicode_bidi::Direction::Mixed)
