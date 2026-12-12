@@ -1,8 +1,8 @@
 use std::rc::Rc;
 
 use gpui::{
-    App, DefiniteLength, Entity, IntoElement, RenderOnce, SharedString, StyleRefinement, Styled,
-    Window, prelude::FluentBuilder as _,
+    App, DefiniteLength, Entity, Hsla, IntoElement, RenderOnce, SharedString, StyleRefinement,
+    Styled, Window, prelude::FluentBuilder as _,
 };
 
 use super::{Input, TextareaState};
@@ -27,6 +27,9 @@ pub struct Textarea {
     role: RoleOverride,
     accessibility_id: Option<SharedString>,
     aria_label: Option<SharedString>,
+    /// Bisim: the placeholder's colour; `None` for the theme's muted
+    /// foreground.
+    placeholder_color: Option<Hsla>,
 
     /// An optional context menu builder to allow a custom context menu.
     ///
@@ -81,6 +84,7 @@ impl Textarea {
             role: RoleOverride::default(),
             accessibility_id: None,
             aria_label: None,
+            placeholder_color: None,
             context_menu_builder: None,
             paste_handler: None,
             token_renderer: None,
@@ -101,6 +105,13 @@ impl Textarea {
 
     pub fn bordered(mut self, bordered: bool) -> Self {
         self.bordered = bordered;
+        self
+    }
+
+    /// Bisim: paint the placeholder in `color` instead of the theme's muted
+    /// foreground (the default); see [`Input::placeholder_color`].
+    pub fn placeholder_color(mut self, color: impl Into<Hsla>) -> Self {
+        self.placeholder_color = Some(color.into());
         self
     }
 
@@ -206,6 +217,9 @@ impl Textarea {
             .when_some(self.height, |this, height| this.h(height))
             .when_some(self.accessibility_id, |this, id| this.accessibility_id(id))
             .when_some(self.aria_label, |this, label| this.aria_label(label))
+            .when_some(self.placeholder_color, |this, color| {
+                this.placeholder_color(color)
+            })
             .when_some(self.context_menu_builder, |this, build| {
                 this.context_menu(move |menu, window, cx| build(menu, window, cx))
             })

@@ -63,6 +63,7 @@ layer, the component layer and a clippy allowance.
 | Q | `menu: Turn a context menu to the pointer's other side as Bisim's web app does under an app's glass`, `menu: Keep a context menu with no room above or below the pointer at the window's foot, as Bisim's web app does under an app's glass (Q, second commit)` | yes (F's `SurfaceGlass` turns it on) |
 | R | `input: Wrap a row holding inline elements by the width it is drawn at, as a row without them` | no: could go upstream as it is |
 | S | `text_selection: Write the window's selection state in the layer's prepaint only the first time` | no: could go upstream as it is |
+| T | `input: Let an application give a field's placeholder its own colour` | no: could go upstream as it is |
 
 **A.** `crates/base/src/input/base/element.rs`, `layout_lines`. The textarea
 wraps a paragraph itself and shapes each visual row with `shape_line`. With
@@ -649,6 +650,28 @@ gives the thirteen failing as before and
 `selectable_text::tests::a_press_on_an_element_marked_keep_text_selection_keeps_it`,
 which fails the same without S (its uncached control is replayed, not
 drawn, on the fork), and nothing else.
+
+**T.** `crates/component/src/input/input.rs`, `textarea.rs`, `state.rs`;
+`crates/base/src/input/base/state.rs`, `element.rs` (2026-12-12). A
+field's placeholder was always the theme's muted foreground. Bisim's web
+app draws some lighter: its message box at `text-muted-foreground/60`, a
+dialog's own fields at `/70`, a bare `<textarea>` at half the text colour
+(Tailwind's preflight). `Input::placeholder_color(color)` and
+`Textarea::placeholder_color(color)` (public, additive, opt-in) paint it in
+that colour; a field not given one keeps the muted foreground. The colour
+is projected onto the state at every render in the update that projects
+the editor style (no second update a frame), so a build without it goes
+back to the muted foreground, and Base's
+`InputBaseState::set_placeholder_color(Option<Hsla>)` and
+`placeholder_color()` carry it to the paint, where a disabled field still
+dims it to half. `InputEditorStyle` keeps its shape (a field added to it
+would break a consumer that builds one whole). Test:
+`a_placeholder_colour_is_projected_at_every_render` (an Input and a
+Textarea, none, then 60% of the muted colour, then none again). Run on
+Windows on 2026-12-12 against the fork at `c4df2ab`: all of
+`gpui-component`'s lib tests pass (882, the four of T, U and V
+included), and `gpui-base` gives the failures listed under S and nothing
+else.
 
 ## Not patched
 

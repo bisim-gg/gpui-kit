@@ -581,6 +581,9 @@ pub struct InputBaseState<M: InputModeKind> {
     /// its default mask when the user has not made an explicit choice.
     pub(super) mask_pattern_set: bool,
     pub(super) placeholder: SharedString,
+    /// Bisim: the placeholder's colour, `None` for the editor style's muted
+    /// foreground (see [`Self::set_placeholder_color`]).
+    pub(super) placeholder_color: Option<Hsla>,
 
     /// Diagnostic currently requested by pointer hover; applications render it.
     pub(super) diagnostic_popover: Option<Rc<crate::input::DiagnosticEntry>>,
@@ -1065,6 +1068,7 @@ impl<M: InputModeKind> InputBaseState<M> {
             editor_paddings: Edges::default(),
             deferred_scroll_offset: None,
             placeholder: SharedString::default(),
+            placeholder_color: None,
             mask_pattern: MaskPattern::default(),
             mask_pattern_set: false,
             editor_style: InputEditorStyle::default(),
@@ -1167,6 +1171,21 @@ impl<M: InputModeKind> InputBaseState<M> {
     pub fn set_editor_style(&mut self, style: InputEditorStyle) {
         self.editor_style = style.clone();
         self.projected_editor_style = style;
+    }
+
+    /// Bisim: paint the placeholder in `color`, or in the editor style's
+    /// muted foreground with `None` (the default). A disabled input still
+    /// dims it to half. Like [`Self::set_editor_style`], this does not
+    /// notify: it is projected at every render.
+    pub fn set_placeholder_color(&mut self, color: Option<Hsla>) {
+        self.placeholder_color = color;
+    }
+
+    /// Bisim: the colour the placeholder is painted in, before a disabled
+    /// input dims it.
+    pub fn placeholder_color(&self) -> Hsla {
+        self.placeholder_color
+            .unwrap_or(self.editor_style.muted_foreground)
     }
 
     /// Draws a placeholder right after the text of each folded line, given its

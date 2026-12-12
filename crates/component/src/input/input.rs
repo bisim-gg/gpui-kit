@@ -157,6 +157,9 @@ pub struct Input {
     role: RoleOverride,
     accessibility_id: Option<SharedString>,
     aria_label: Option<SharedString>,
+    /// Bisim: the placeholder's colour; `None` for the theme's muted
+    /// foreground.
+    placeholder_color: Option<Hsla>,
 
     /// An optional context menu builder to allow a custom context menu on the input.
     ///
@@ -273,6 +276,7 @@ impl Input {
             role: RoleOverride::default(),
             accessibility_id: None,
             aria_label: None,
+            placeholder_color: None,
             context_menu_builder: None,
             paste_handler: None,
             token_renderer: None,
@@ -362,6 +366,14 @@ impl Input {
     /// Set the bordered for the input, default: true
     pub fn bordered(mut self, bordered: bool) -> Self {
         self.bordered = bordered;
+        self
+    }
+
+    /// Bisim: paint the placeholder in `color` instead of the theme's muted
+    /// foreground (the default), such as that colour at 60% for a quieter
+    /// one. A disabled input still dims it to half.
+    pub fn placeholder_color(mut self, color: impl Into<Hsla>) -> Self {
+        self.placeholder_color = Some(color.into());
         self
     }
 
@@ -645,6 +657,9 @@ impl RenderOnce for Input {
                         .into_any_element()
                 })),
             },
+            // Bisim: set at every render, so a builder without it goes back
+            // to the muted foreground.
+            self.placeholder_color,
             cx,
         );
         state.set_editor_paddings(
@@ -1217,6 +1232,71 @@ mod tests {
         });
         assert_eq!(state.read_with(cx, |state, _| state.value()), "initial");
         assert_eq!(*captured.borrow(), Some((None, true)));
+    }
+
+    /// Bisim: a placeholder colour given to an Input or a Textarea reaches
+    /// the state it paints from, and a build without one goes back to the
+    /// theme's muted foreground.
+    #[gpui::test]
+    fn a_placeholder_colour_is_projected_at_every_render(cx: &mut gpui::TestAppContext) {
+        use gpui::{AppContext as _, Render};
+
+        struct Probe {
+            input: Entity<InputState>,
+            textarea: Entity<crate::input::TextareaState>,
+            color: Option<Hsla>,
+        }
+
+        impl Render for Probe {
+            fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+                let input = Input::new(&self.input);
+                let textarea = crate::input::Textarea::new(&self.textarea);
+                div()
+                    .child(match self.color {
+                        Some(color) => input.placeholder_color(color),
+                        None => input,
+                    })
+                    .child(match self.color {
+                        Some(color) => textarea.placeholder_color(color),
+                        None => textarea,
+                    })
+            }
+        }
+
+        cx.update(crate::init);
+        let (probe, cx) = cx.add_window_view(|window, cx| Probe {
+            input: cx.new(|cx| InputState::new(window, cx).placeholder("Search")),
+            textarea: cx.new(|cx| {
+                crate::input::TextareaState::new(window, cx).placeholder("About me")
+            }),
+            color: None,
+        });
+        let drawn = |cx: &mut gpui::VisualTestContext| {
+            cx.update(|window, cx| {
+                let _ = window.draw(cx);
+            });
+            probe.read_with(cx, |probe, cx| {
+                (
+                    probe.input.read(cx).placeholder_color(),
+                    probe.textarea.read(cx).placeholder_color(),
+                )
+            })
+        };
+        let muted = cx.update(|_, cx| cx.theme().muted_foreground);
+        assert_eq!(drawn(cx), (muted, muted));
+
+        let quiet = muted.opacity(0.6);
+        probe.update(cx, |probe, cx| {
+            probe.color = Some(quiet);
+            cx.notify();
+        });
+        assert_eq!(drawn(cx), (quiet, quiet));
+
+        probe.update(cx, |probe, cx| {
+            probe.color = None;
+            cx.notify();
+        });
+        assert_eq!(drawn(cx), (muted, muted));
     }
 
     #[gpui::test]
