@@ -1376,6 +1376,9 @@ struct WindowSelectionState {
     touch_edges_moved: Cell<bool>,
     #[cfg(test)]
     snapshot_visits: Cell<usize>,
+    /// Bisim: how often the layer's prepaint wrote this state.
+    #[cfg(test)]
+    lifecycle_writes: Cell<usize>,
     mouse_down_prepared: bool,
     mouse_lifecycle: Vec<Subscription>,
     auto_scroll: AutoScroll,
@@ -3295,7 +3298,16 @@ fn retain_text_selection_state(
             .0
             .insert(window_id, state.downgrade());
     }
+    // Bisim: read first, and write only to fill the lifecycle once. Under
+    // Bisim's GPUI fork an update is a change: every view that read the
+    // state (each selectable text) was built again whenever the layer
+    // prepainted, which is whenever anything inside `Root` drew.
+    if !state.read(cx).mouse_lifecycle.is_empty() {
+        return state;
+    }
     state.update(cx, |state, cx| {
+        #[cfg(test)]
+        state.lifecycle_writes.set(state.lifecycle_writes.get() + 1);
         if state.mouse_lifecycle.is_empty() {
             state.mouse_lifecycle = vec![
                 cx.observe_window_bounds(window, |state, _, cx| state.end(cx)),
@@ -5342,6 +5354,33 @@ mod tests {
             before,
             "active registration redrew an unrelated view"
         );
+    }
+
+    /// Bisim: the layer drawn again writes the window's selection state
+    /// once, the first time, and never after: under Bisim's GPUI fork every
+    /// view that read the state was built again with each write, and the
+    /// layer prepaints whenever anything inside an app's `Root` draws.
+    #[gpui::test]
+    fn the_layer_drawn_again_writes_the_state_only_once(cx: &mut TestAppContext) {
+        cx.update(crate::init);
+        let (root, cx) = cx.add_window_view(|_, cx| RetainedSelectionRoot {
+            texts: ["alpha", "bravo"]
+                .into_iter()
+                .map(|text| RetainedSelectionText::new(text, cx))
+                .collect(),
+        });
+        draw_selection_frame(cx);
+        for _ in 0..4 {
+            root.update(cx, |_, cx| cx.notify());
+            draw_selection_frame(cx);
+        }
+        cx.update(|window, cx| {
+            let state = WindowSelectionState::existing(window, cx).unwrap();
+            assert_eq!(state.read(cx).lifecycle_writes.get(), 1);
+        });
+        // The lifecycle it set up still ends a drag, and a selection works.
+        let selected = select_retained_texts(1, true, cx);
+        assert!(selected.contains("alpha") && selected.contains("bravo"), "{selected:?}");
     }
 
     #[gpui::test]

@@ -62,6 +62,7 @@ layer, the component layer and a clippy allowance.
 | P | `menu: Draw a context menu's frame, its rows' corners and its submenus as Bisim's web app does under an app's glass`, `menu: Work out where a submenu opens under an app's glass in a function of its own, and test it` | yes (F's `SurfaceGlass` turns it on) |
 | Q | `menu: Turn a context menu to the pointer's other side as Bisim's web app does under an app's glass`, `menu: Keep a context menu with no room above or below the pointer at the window's foot, as Bisim's web app does under an app's glass (Q, second commit)` | yes (F's `SurfaceGlass` turns it on) |
 | R | `input: Wrap a row holding inline elements by the width it is drawn at, as a row without them` | no: could go upstream as it is |
+| S | `text_selection: Write the window's selection state in the layer's prepaint only the first time` | no: could go upstream as it is |
 
 **A.** `crates/base/src/input/base/element.rs`, `layout_lines`. The textarea
 wraps a paragraph itself and shapes each visual row with `shape_line`. With
@@ -626,6 +627,28 @@ broke it) and
 Windows on 2026-12-11 against the fork at `c4df2ab`: `gpui-base` with the
 filter and `scroll_bounce` gives the same thirteen failing as before and
 nothing else, the two new tests passing.
+
+**S.** `crates/base/src/text_selection.rs`, `retain_text_selection_state`
+(2026-12-12). `TextSelectionLayer` prepaints whenever anything inside an
+app's `Root` draws, and its prepaint updated `WindowSelectionState` every
+time, only to fill its mouse lifecycle (the window's bounds and activation
+observed) the first time. Under Bisim's GPUI fork an update is a change:
+every view that read the state was built again with it, so in Bisim's
+desktop app a caret blinking or a timer ticking built the channel and its
+message rows again on each frame (measured on 2026-12-10 in a local copy:
+a frame under load 7.6 to 1.6 ms, the main thread's busy share with the
+caret blinking 0.9 to 0.6%; the app's README, "What drawing only what
+changed saves while idle"). The state is read first now and updated only
+while the lifecycle is empty. Test:
+`the_layer_drawn_again_writes_the_state_only_once` (the root drawn five
+times writes it once; six times without the change), and a selection
+across two texts still works after it. Run on Windows on 2026-12-12
+against the fork at `c4df2ab`: `gpui-base` with the filter of "Testing
+against Bisim's GPUI fork" and `scroll_bounce` and `text_selection` added
+gives the thirteen failing as before and
+`selectable_text::tests::a_press_on_an_element_marked_keep_text_selection_keeps_it`,
+which fails the same without S (its uncached control is replayed, not
+drawn, on the fork), and nothing else.
 
 ## Not patched
 
