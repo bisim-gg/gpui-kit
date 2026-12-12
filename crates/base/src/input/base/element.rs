@@ -4524,9 +4524,6 @@ fn placeholder_line_runs<'a>(
     result
 }
 
-/// Get the runs for the given range.
-///
-/// The range is the byte range of the wrapped line.
 /// Bisim: lays out the visual row `range` (bytes of the line `text`) of a
 /// line holding inline elements (`tokens`, byte ranges of `text` in order,
 /// with their widths): its pieces left to right in the order the line's
@@ -4592,6 +4589,9 @@ pub(crate) fn layout_token_row(
     InputLine::inline(text[range].to_owned().into(), fragments, direction)
 }
 
+/// Get the runs for the given range.
+///
+/// The range is the byte range of the wrapped line.
 pub(super) fn runs_for_range(
     runs: &[TextRun],
     line_offset: usize,

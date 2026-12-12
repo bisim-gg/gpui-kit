@@ -69,7 +69,7 @@ layer, the component layer and a clippy allowance.
 | T | `input: Let an application give a field's placeholder its own colour` | no: could go upstream as it is |
 | U | `menu: Let an application draw a button's menu with a context menu's frame under an app's glass` | yes (F's `SurfaceGlass` turns it on) |
 | V | `button: Light a ghost button in the whole accent as Bisim's web app does under an app's glass` | yes (F's `SurfaceGlass` turns it on) |
-| W | `input: Lay out a row holding inline elements in the order the bidi algorithm reads it, each element a neutral` | yes |
+| W | `input: Lay out a row holding inline elements in the order the bidi algorithm reads it, each element a neutral`, `input: Keep runs_for_range's doc comment on it, not on W's layout_token_row` | yes |
 
 **A.** `crates/base/src/input/base/element.rs`, `layout_lines`. The textarea
 wraps a paragraph itself and shapes each visual row with `shape_line`. With
