@@ -63,6 +63,7 @@ layer, the component layer and a clippy allowance.
 | Q | `menu: Turn a context menu to the pointer's other side as Bisim's web app does under an app's glass`, `menu: Keep a context menu with no room above or below the pointer at the window's foot, as Bisim's web app does under an app's glass (Q, second commit)` | yes (F's `SurfaceGlass` turns it on) |
 | R | `input: Wrap a row holding inline elements by the width it is drawn at, as a row without them` | no: could go upstream as it is |
 | W | `input: Arrow keys in a masked field go the way its bullets do` | no: could go upstream as it is |
+| X | `input: Indent a right-to-left paragraph's continuation rows from the right, by its spaces' width` | no: could go upstream as it is |
 
 **A.** `crates/base/src/input/base/element.rs`, `layout_lines`. The textarea
 wraps a paragraph itself and shapes each visual row with `shape_line`. With
@@ -641,6 +642,28 @@ again. Test: `test_masked_field_arrows_follow_the_bullets` (it failed
 before, Left leaving the caret at the end). Run on Windows on 2026-12-12
 against the fork at `f9e7878`: `gpui-base -- input::` 499 pass, and the
 eight input tests of the known thirteen fail, as before.
+
+**X.** `crates/base/src/input/base/element.rs` (`leading_width`, used by
+`layout_lines` and `layout_token_lines`) and
+`crates/base/src/input/editor/display_map/text_wrapper.rs`
+(`LineLayout::row_x`), 2026-12-10. Under `WrappingIndent::Same` (the
+textarea's default) a paragraph that starts with spaces indents its
+continuation rows by them. The indent was row 0's x after the spaces,
+which on a right-to-left row, where the spaces sit at the right end, is
+nearly the row's whole width, and `row_x` added it on the left of a
+right-aligned row: a Persian paragraph typed after a space drew its
+second row on past the box's right edge, with the caret, out of sight.
+The indent is now the spaces' width wherever the row draws them, and a
+right-aligned row takes it from its right end; left-aligned and centred
+rows are as before. Tests: `a_right_aligned_rows_indent_is_on_its_right`,
+`leading_spaces_are_as_wide_as_they_are_drawn_on_either_side` and
+`a_right_to_left_paragraph_with_leading_spaces_wraps_inside_the_box`
+(each failed with the old code: a 40 px row start for 0, an indent of
+85 px for 15, and of 182 px for the three spaces' 29). Bisim's web box
+has no hanging indent at all (its continuation rows start at the edge);
+an app that wants that sets `WrappingIndent::None`. Run on Windows on
+2026-12-12 against the fork at `f9e7878`: `gpui-base -- input::` 502
+pass and the same eight fail.
 
 ## Not patched
 

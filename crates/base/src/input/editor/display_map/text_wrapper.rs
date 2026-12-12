@@ -1479,12 +1479,14 @@ impl LineLayout {
             .wrapped_lines
             .get(line_index)
             .map_or(px(0.), |line| line.width);
-        indent
-            + match self.align {
-                TextAlign::Left => px(0.),
-                TextAlign::Center => (content_width - width).half().max(px(0.)),
-                TextAlign::Right => (content_width - width).max(px(0.)),
-            }
+        match self.align {
+            TextAlign::Left => indent,
+            TextAlign::Center => indent + (content_width - width).half().max(px(0.)),
+            // Bisim: a right-aligned row is indented from its right end,
+            // where a right-to-left paragraph's spaces start it; added on
+            // the left, the indent pushed the row past the right edge.
+            TextAlign::Right => (content_width - width - indent).max(px(0.)),
+        }
     }
 
     pub(crate) fn lines(mut self, wrapped_lines: SmallVec<[ShapedLine; 1]>) -> Self {
@@ -2713,6 +2715,35 @@ mod tests {
         assert_eq!(english.start_align(), TextAlign::Left);
         let neutral = LineLayout::new().inline_lines(smallvec::smallvec![row("12 !", 30.)]);
         assert_eq!(neutral.start_align(), TextAlign::Left);
+    }
+
+    /// Bisim: a right-to-left paragraph that starts with spaces indents its
+    /// continuation rows from the right, where the spaces are, and keeps
+    /// them inside the box; on the left, the indent pushed them past its
+    /// right edge, out of sight.
+    #[test]
+    fn a_right_aligned_rows_indent_is_on_its_right() {
+        let row = |text: &str, width: f32| {
+            let mut row = InputLine::from(ShapedLine::default());
+            row.text = text.to_owned().into();
+            row.width = px(width);
+            row
+        };
+        let mut persian = LineLayout::new()
+            .inline_lines(smallvec::smallvec![row("   سلام دنیا", 90.), row("خوبی", 80.)])
+            .wrap_indent(px(20.));
+        persian.align = persian.start_align();
+        assert_eq!(persian.align, TextAlign::Right);
+        assert_eq!(persian.row_x(0, px(100.)), px(10.), "the first row by its own width");
+        assert_eq!(persian.row_x(1, px(100.)), px(0.), "100 - 80 - 20");
+        assert!(persian.row_x(1, px(100.)) + px(80.) <= px(100.));
+
+        // A left-aligned paragraph keeps its indent on the left.
+        let mut english = LineLayout::new()
+            .inline_lines(smallvec::smallvec![row("   hello", 90.), row("world", 50.)])
+            .wrap_indent(px(20.));
+        english.align = english.start_align();
+        assert_eq!(english.row_x(1, px(100.)), px(20.));
     }
 
     #[test]

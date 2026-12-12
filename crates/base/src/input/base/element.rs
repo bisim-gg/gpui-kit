@@ -2711,7 +2711,8 @@ impl<M: InputModeKind, R: EditorLineNumberRenderer> TextElement<M, R> {
                         .char_indices()
                         .nth(indent as usize)
                         .map_or(text.len(), |(ix, _)| ix);
-                    lines[0].x_for_index(bytes)
+                    // Bisim: the spaces' width, not the x after them.
+                    leading_width(|ix| lines[0].x_for_index(ix), bytes)
                 } else {
                     px(0.)
                 };
@@ -3011,7 +3012,8 @@ impl<M: InputModeKind, R: EditorLineNumberRenderer> TextElement<M, R> {
                     .nth(line_item.indent as usize)
                     .map(|(ix, _)| ix)
                     .unwrap_or(line_text.len());
-                wrapped_lines[0].x_for_index(indent_byte_len)
+                // Bisim: the spaces' width, not the x after them.
+                leading_width(|ix| wrapped_lines[0].x_for_index(ix), indent_byte_len)
             } else {
                 px(0.)
             };
@@ -4539,6 +4541,15 @@ fn placeholder_line_runs<'a>(
     result
 }
 
+/// Bisim: how wide a row's first `bytes` are drawn (a paragraph's leading
+/// spaces, the indent of its continuation rows), wherever the row draws
+/// them: at its left on a left-to-right row, at its right end on a
+/// right-to-left one, where the x after them is nearly the row's whole
+/// width rather than theirs.
+fn leading_width(x_for_index: impl Fn(usize) -> Pixels, bytes: usize) -> Pixels {
+    (x_for_index(bytes) - x_for_index(0)).abs()
+}
+
 /// Get the runs for the given range.
 ///
 /// The range is the byte range of the wrapped line.
@@ -4883,6 +4894,59 @@ mod tests {
         let h = ceil_to_device_pixel(px(20.), 5. / 3.);
         assert!(h >= px(20.), "{h:?}");
         assert_eq!((f32::from(h) * 5. / 3.).round(), 34.);
+    }
+
+    /// Bisim: the indent of a paragraph's continuation rows is its spaces'
+    /// width, also on a right-to-left row, which draws them at its right
+    /// end: there the x after three spaces of a 100 px row is 85, which
+    /// was taken for the indent.
+    #[test]
+    fn leading_spaces_are_as_wide_as_they_are_drawn_on_either_side() {
+        let rtl = |ix: usize| px(100. - 5. * ix as f32);
+        let ltr = |ix: usize| px(5. * ix as f32);
+        assert_eq!(leading_width(rtl, 3), px(15.));
+        assert_eq!(leading_width(ltr, 3), px(15.));
+    }
+
+    /// Bisim: a Persian paragraph that starts with spaces and wraps keeps
+    /// every row inside the box, the indent on the right, where they start.
+    #[gpui::test]
+    fn a_right_to_left_paragraph_with_leading_spaces_wraps_inside_the_box(
+        cx: &mut TestAppContext,
+    ) {
+        cx.update(crate::init);
+        let text = "   این پاراگراف با سه فاصله شروع می‌شود و آن‌قدر بلند است که به سطر بعد برود";
+        let (view, cx) = cx.add_window_view(move |window, cx| {
+            ScaledTextareaHarness(
+                cx.new(|cx| crate::input::TextareaState::new(window, cx).default_value(text)),
+            )
+        });
+        let field = view.read_with(cx, |view, _| view.0.clone());
+        for _ in 0..2 {
+            cx.update(|window, cx| {
+                window.refresh();
+                window.draw(cx).clear(cx);
+            });
+        }
+        field.read_with(cx, |state, _| {
+            let layout = state.last_layout.as_ref().unwrap();
+            let line = &layout.lines[0];
+            assert_eq!(line.align, TextAlign::Right);
+            assert!(line.wrapped_lines.len() > 1, "it wraps");
+            let first = &line.wrapped_lines[0];
+            let spaces = (first.x_for_index(3) - first.x_for_index(0)).abs();
+            assert!(spaces > px(0.));
+            assert_eq!(line.wrap_indent, spaces);
+            for (row, shaped) in line.wrapped_lines.iter().enumerate() {
+                let x = line.row_x(row, layout.content_width);
+                assert!(
+                    x + shaped.width <= layout.content_width + px(0.01),
+                    "row {row} ends at {:?} in {:?}",
+                    x + shaped.width,
+                    layout.content_width
+                );
+            }
+        });
     }
 
     struct ScaledTextareaHarness(Entity<crate::input::TextareaState>);
