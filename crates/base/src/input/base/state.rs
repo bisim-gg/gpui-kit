@@ -13294,6 +13294,56 @@ mod tests {
         assert_eq!(selection(&mut cx).2, 5);
     }
 
+    /// Bisim: a masked field draws its bullets left to right, so Left and
+    /// Right, with Shift too, go the way the bullets on screen go, whatever
+    /// letters lie under them; revealed, the field reads its text again.
+    #[gpui::test]
+    fn test_masked_field_arrows_follow_the_bullets(cx: &mut TestAppContext) {
+        let view = InputView::build(cx, |state| state.masked(true));
+        let mut cx = VisualTestContext::from_window(view.window_handle.into(), cx);
+        let input = view.input;
+        // A Persian password: each letter two bytes.
+        let text = "سلام";
+        let place = |cx: &mut VisualTestContext, start: usize, end: usize| {
+            cx.update(|window, cx| {
+                input.update(cx, |state, cx| {
+                    state.set_value(text, window, cx);
+                    state.set_selected_range(start..end, cx);
+                });
+            });
+        };
+        let selection = |cx: &mut VisualTestContext| {
+            input.read_with(cx, |state, _| {
+                let sel = state.active_selection();
+                (sel.start, sel.end, sel.cursor_offset())
+            })
+        };
+        cx.update(|_, cx| crate::LayoutDirection::Ltr.set_global(cx));
+
+        // Left from the end moves back one bullet, as it looks.
+        place(&mut cx, 8, 8);
+        cx.update(|window, cx| input.update(cx, |s, cx| s.left(&MoveLeft, window, cx)));
+        assert_eq!(selection(&mut cx).2, 6);
+        cx.update(|window, cx| input.update(cx, |s, cx| s.right(&MoveRight, window, cx)));
+        assert_eq!(selection(&mut cx).2, 8);
+        // Shift+Left selects the bullet on the caret's left.
+        cx.update(|window, cx| input.update(cx, |s, cx| s.select_left(&SelectLeft, window, cx)));
+        assert_eq!(selection(&mut cx), (6, 8, 6));
+        // A selection collapses to its left end on Left, its right on Right.
+        place(&mut cx, 2, 6);
+        cx.update(|window, cx| input.update(cx, |s, cx| s.left(&MoveLeft, window, cx)));
+        assert_eq!(selection(&mut cx).2, 2);
+        place(&mut cx, 2, 6);
+        cx.update(|window, cx| input.update(cx, |s, cx| s.right(&MoveRight, window, cx)));
+        assert_eq!(selection(&mut cx).2, 6);
+
+        // Revealed, the Persian text reads right to left again (patch C).
+        cx.update(|window, cx| input.update(cx, |s, cx| s.set_masked(false, window, cx)));
+        place(&mut cx, 8, 8);
+        cx.update(|window, cx| input.update(cx, |s, cx| s.right(&MoveRight, window, cx)));
+        assert_eq!(selection(&mut cx).2, 6);
+    }
+
     /// Bisim: the byte offset of each character boundary of `text`, by
     /// character index (the browser reports offsets in characters).
     fn byte_offsets(text: &str) -> Vec<usize> {

@@ -297,6 +297,12 @@ impl<M: InputModeKind> InputBaseState<M> {
         if self.is_code_editor() {
             return false;
         }
+        // Bisim: a masked field draws its bullets left to right, whatever
+        // the letters under them read, so its arrows follow the layout
+        // direction, as on screen; a revealed one reads its text again.
+        if self.masked {
+            return crate::LayoutDirection::global(cx).is_rtl();
+        }
         // Bisim: the paragraph the caret is in decides, by its first strong
         // character, as `LineLayout::start_align` aligns it; one with no
         // strong character follows the layout direction.
@@ -350,8 +356,12 @@ impl<M: InputModeKind> InputBaseState<M> {
         if left != rtl { sel.start } else { sel.end }
     }
 
-    /// Bisim: the direction at `offset` for [`Self::collapsed_by_arrow`].
+    /// Bisim: the direction at `offset` for [`Self::collapsed_by_arrow`]:
+    /// left to right in a masked field, whose bullets read so.
     fn reads_rtl_at(&self, offset: usize) -> bool {
+        if self.masked {
+            return false;
+        }
         let point = self.text.offset_to_point(offset);
         let line: String = self.text.slice_line(point.row).into();
         let bidi = unicode_bidi::BidiInfo::new(&line, None);
@@ -366,8 +376,12 @@ impl<M: InputModeKind> InputBaseState<M> {
         }
     }
 
-    /// Bisim: whether the text's first strong character reads right to left.
+    /// Bisim: whether the text's first strong character reads right to left;
+    /// never in a masked field, whose bullets read left to right.
     fn text_reads_rtl(&self) -> bool {
+        if self.masked {
+            return false;
+        }
         (0..self.text.lines_len())
             .map(|row| {
                 let line: String = self.text.slice_line(row).into();

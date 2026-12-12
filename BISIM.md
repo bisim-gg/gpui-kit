@@ -62,6 +62,7 @@ layer, the component layer and a clippy allowance.
 | P | `menu: Draw a context menu's frame, its rows' corners and its submenus as Bisim's web app does under an app's glass`, `menu: Work out where a submenu opens under an app's glass in a function of its own, and test it` | yes (F's `SurfaceGlass` turns it on) |
 | Q | `menu: Turn a context menu to the pointer's other side as Bisim's web app does under an app's glass`, `menu: Keep a context menu with no room above or below the pointer at the window's foot, as Bisim's web app does under an app's glass (Q, second commit)` | yes (F's `SurfaceGlass` turns it on) |
 | R | `input: Wrap a row holding inline elements by the width it is drawn at, as a row without them` | no: could go upstream as it is |
+| W | `input: Arrow keys in a masked field go the way its bullets do` | no: could go upstream as it is |
 
 **A.** `crates/base/src/input/base/element.rs`, `layout_lines`. The textarea
 wraps a paragraph itself and shapes each visual row with `shape_line`. With
@@ -626,6 +627,20 @@ broke it) and
 Windows on 2026-12-11 against the fork at `c4df2ab`: `gpui-base` with the
 filter and `scroll_bounce` gives the same thirteen failing as before and
 nothing else, the two new tests passing.
+
+**W.** `crates/base/src/input/base/movement.rs`, `arrows_mirrored`,
+`reads_rtl_at` and `text_reads_rtl` (2026-12-10; letters S to V are
+taken on `kit/n11-api`, which runs at the same time). A masked field (a
+password) draws bullets, laid out left to right, but C read the arrows'
+direction from the hidden text: a Persian password mirrored them, so Left
+moved the caret right on screen (from the end it did not move at all)
+and Shift with an arrow selected the other way. While masked, the arrows
+follow the layout direction, as an all-neutral line under C does, and a
+selection collapses as a left-to-right one; revealed, C reads the text
+again. Test: `test_masked_field_arrows_follow_the_bullets` (it failed
+before, Left leaving the caret at the end). Run on Windows on 2026-12-12
+against the fork at `f9e7878`: `gpui-base -- input::` 499 pass, and the
+eight input tests of the known thirteen fail, as before.
 
 ## Not patched
 
