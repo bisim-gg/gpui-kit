@@ -64,6 +64,7 @@ layer, the component layer and a clippy allowance.
 | R | `input: Wrap a row holding inline elements by the width it is drawn at, as a row without them` | no: could go upstream as it is |
 | W | `input: Arrow keys in a masked field go the way its bullets do` | no: could go upstream as it is |
 | X | `input: Indent a right-to-left paragraph's continuation rows from the right, by its spaces' width` | no: could go upstream as it is |
+| Y | `input: Lay out a row without inline elements as a row of a text without them, once any line holds one` | yes (A's direction) |
 
 **A.** `crates/base/src/input/base/element.rs`, `layout_lines`. The textarea
 wraps a paragraph itself and shapes each visual row with `shape_line`. With
@@ -664,6 +665,26 @@ has no hanging indent at all (its continuation rows start at the edge);
 an app that wants that sets `WrappingIndent::None`. Run on Windows on
 2026-12-12 against the fork at `f9e7878`: `gpui-base -- input::` 502
 pass and the same eight fail.
+
+**Y.** `crates/base/src/input/base/element.rs`, `layout_token_lines`
+(2026-12-10). Once any line held an inline element (Bisim's mention
+chips and emoji are tokens), every line went through the token layout:
+each row shaped bare, with no paragraph direction, one rectangle for a
+selection and no tab widening, so A, B and E were lost on lines with no
+token at all. A Persian paragraph's row that started with a Latin word
+read left to right, its words out of order, and a selection in a mixed
+row lit characters not selected. A row no element overlaps is now shaped
+as `layout_lines` shapes it (its paragraph's direction,
+`paragraph_direction`; `expand_tabs`; a text row, so B's pieces), and a
+row that holds an element is laid out as before (its order in a
+right-to-left paragraph is another change). Test:
+`lines_without_a_token_keep_their_layout_when_another_line_holds_one`:
+lines 1 and 2 of a box laid out row for row as without the token on
+line 0 (a tab's row and every caret x; the test platform's shaper keeps
+glyphs in text order, so the direction itself was seen in Bisim's app).
+It failed before (the last caret of a row at the row's width, the tab
+not widened). Run on Windows on 2026-12-12 against the fork at
+`f9e7878`: `gpui-base -- input::` 503 pass and the same eight fail.
 
 ## Not patched
 

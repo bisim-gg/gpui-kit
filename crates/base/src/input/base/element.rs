@@ -2632,12 +2632,21 @@ impl<M: InputModeKind, R: EditorLineNumberRenderer> TextElement<M, R> {
             .as_ref()
             .expect("tokens measured before shaping");
         let mut run_offset = 0;
+        // Bisim: for the rows no token overlaps, shaped as `layout_lines`
+        // shapes them (below).
+        let tab_stop = tab_stop_width(
+            window.text_system(),
+            &window.text_style().font(),
+            font_size,
+            state.mode.tab_size().tab_size,
+        );
         last_layout
             .visible_buffer_lines
             .iter()
             .map(|&row| {
                 let line_start = state.text.line_start_offset(row);
                 let text: String = state.text.slice_line(row).into();
+                let row_direction = paragraph_direction(&text);
                 let ranges = if state.is_single_line() {
                     smallvec::smallvec![0..text.len()]
                 } else {
@@ -2655,6 +2664,30 @@ impl<M: InputModeKind, R: EditorLineNumberRenderer> TextElement<M, R> {
                     let mut x = px(0.);
                     let first =
                         spans.partition_point(|s| s.range().end <= line_start + range.start);
+                    // Bisim: a row no token overlaps is shaped as a row of a
+                    // box without tokens (`layout_lines`): with its
+                    // paragraph's direction (A), its selection in pieces
+                    // (B) and its tabs widened (E). Shaped bare, a Persian
+                    // paragraph's row that starts with a Latin word read
+                    // left to right, its words out of order, once any line
+                    // held a token.
+                    if spans
+                        .get(first)
+                        .is_none_or(|s| s.range().start >= line_start + range.end)
+                    {
+                        let sub_line: SharedString = text[range.clone()].to_owned().into();
+                        let part_runs = runs_for_range(runs, run_offset, &range);
+                        let part_runs = align_runs_to_char_boundaries(&sub_line, &part_runs)
+                            .unwrap_or(part_runs);
+                        let mut shaped = window.with_text_style(row_direction.clone(), |window| {
+                            window
+                                .text_system()
+                                .shape_line(sub_line, font_size, &part_runs, None)
+                        });
+                        expand_tabs(&mut shaped, tab_stop);
+                        lines.push(InputLine::from(shaped));
+                        continue;
+                    }
                     for span in spans[first..]
                         .iter()
                         .take_while(|s| s.range().start < line_start + range.end)
@@ -4541,6 +4574,21 @@ fn placeholder_line_runs<'a>(
     result
 }
 
+/// Bisim: the base direction a paragraph's rows are shaped with, its first
+/// strong character's (`TextStyleRefinement::text_direction`, the fork's),
+/// as `layout_lines` takes it; `None` for a paragraph with none.
+fn paragraph_direction(text: &str) -> Option<gpui::TextStyleRefinement> {
+    match unicode_bidi::get_base_direction(text) {
+        unicode_bidi::Direction::Rtl => Some(gpui::TextDirection::Rtl),
+        unicode_bidi::Direction::Ltr => Some(gpui::TextDirection::Ltr),
+        unicode_bidi::Direction::Mixed => None,
+    }
+    .map(|direction| gpui::TextStyleRefinement {
+        text_direction: Some(direction),
+        ..Default::default()
+    })
+}
+
 /// Bisim: how wide a row's first `bytes` are drawn (a paragraph's leading
 /// spaces, the indent of its continuation rows), wherever the row draws
 /// them: at its left on a left-to-right row, at its right end on a
@@ -4945,6 +4993,75 @@ mod tests {
                     x + shaped.width,
                     layout.content_width
                 );
+            }
+        });
+    }
+
+    /// Bisim: once a token is in the box, a line without one is still laid
+    /// out as a line of a box without tokens, row for row: with its
+    /// paragraph's direction (patch A; a Persian paragraph's row that starts
+    /// with a Latin word read left to right, its words out of order) and its
+    /// tabs widened to their stops (patch E, which the test platform's
+    /// shaper shows: its glyphs keep their text order, so a direction moves
+    /// no caret here).
+    #[gpui::test]
+    fn lines_without_a_token_keep_their_layout_when_another_line_holds_one(
+        cx: &mut TestAppContext,
+    ) {
+        use crate::input::{InlineToken, InputContent};
+        cx.update(crate::init);
+        let paragraph = "سلام Bisim دنیا Desktop خوب Native است Window پیام Kit متن Text سطر Row "
+            .repeat(2);
+        let text = format!("@a\n{}\na\tb", paragraph.trim_end());
+        let value = text.clone();
+        let (view, cx) = cx.add_window_view(move |window, cx| {
+            ScaledTextareaHarness(cx.new(|cx| {
+                crate::input::TextareaState::new(window, cx)
+                    .rows(40)
+                    .default_value(value)
+            }))
+        });
+        let field = view.read_with(cx, |view, _| view.0.clone());
+        let draw = |cx: &mut VisualTestContext| {
+            for _ in 0..2 {
+                cx.update(|window, cx| {
+                    window.refresh();
+                    window.draw(cx).clear(cx);
+                });
+            }
+        };
+        // Each row of lines 1 and 2: its text, its width and the x of each
+        // character boundary.
+        let rows = |state: &crate::input::TextareaState| {
+            let layout = state.last_layout.as_ref().unwrap();
+            layout.lines[1..=2]
+                .iter()
+                .flat_map(|line| line.wrapped_lines.iter())
+                .map(|row| {
+                    let xs: Vec<Pixels> = (0..=row.len)
+                        .filter(|ix| row.text.is_char_boundary(*ix))
+                        .map(|ix| row.x_for_index(ix))
+                        .collect();
+                    (row.text.to_string(), row.width, xs)
+                })
+                .collect::<Vec<_>>()
+        };
+        draw(cx);
+        let plain = field.read_with(cx, |state, _| rows(state));
+        assert!(plain.len() > 3, "the paragraph wraps");
+        field.update(cx, |state, cx| {
+            let content = InputContent::new(text.clone())
+                .with_token(0..2, InlineToken::new("a", "@a"))
+                .unwrap();
+            state.set_tokens(content, cx).unwrap();
+        });
+        draw(cx);
+        field.read_with(cx, |state, _| {
+            assert!(state.tokens_visible());
+            let with_token = rows(state);
+            assert_eq!(with_token.len(), plain.len());
+            for (with_token, plain) in with_token.iter().zip(&plain) {
+                assert_eq!(with_token, plain, "laid out as without the token");
             }
         });
     }
