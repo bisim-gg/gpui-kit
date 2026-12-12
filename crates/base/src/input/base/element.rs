@@ -2625,7 +2625,9 @@ impl<M: InputModeKind, R: EditorLineNumberRenderer> TextElement<M, R> {
         runs: &[TextRun],
         window: &mut Window,
     ) -> Vec<LineLayout> {
-        use crate::input::display_map::{InlineFragment, InputLine};
+        use crate::input::display_map::{
+            InputLine, masked_bidi, masked_direction, masked_line, same_direction,
+        };
         let spans = state.token_spans();
         let cache = state
             .token_layout_cache
@@ -2648,62 +2650,38 @@ impl<M: InputModeKind, R: EditorLineNumberRenderer> TextElement<M, R> {
                         .wrapped_lines
                         .clone()
                 };
+                // Bisim: the line's elements, in its own bytes, with their
+                // widths; the bidi algorithm reads them as neutrals over the
+                // whole line (`row_pieces`).
+                let first = spans.partition_point(|s| s.range().end <= line_start);
+                let tokens: Vec<(Range<usize>, Pixels)> = spans[first..]
+                    .iter()
+                    .take_while(|s| s.range().start < line_start + text.len())
+                    .map(|s| {
+                        (
+                            s.range().start - line_start
+                                ..(s.range().end - line_start).min(text.len()),
+                            cache.widths.get(s.token()).copied().unwrap_or_default(),
+                        )
+                    })
+                    .collect();
+                let ranges_only: Vec<Range<usize>> =
+                    tokens.iter().map(|(range, _)| range.clone()).collect();
+                let masked = masked_line(&text, &ranges_only);
+                let direction = masked_direction(&masked);
+                let bidi = masked_bidi(&masked);
                 let mut lines: SmallVec<[InputLine; 1]> = SmallVec::new();
                 for range in ranges {
-                    let mut fragments = Vec::new();
-                    let mut offset = range.start;
-                    let mut x = px(0.);
-                    let first =
-                        spans.partition_point(|s| s.range().end <= line_start + range.start);
-                    for span in spans[first..]
-                        .iter()
-                        .take_while(|s| s.range().start < line_start + range.end)
-                    {
-                        let local = span.range().start - line_start..span.range().end - line_start;
-                        if offset < local.start {
-                            let part = offset..local.start;
-                            let shaped = window.text_system().shape_line(
-                                text[part.clone()].to_owned().into(),
-                                font_size,
-                                &runs_for_range(runs, run_offset, &part),
-                                None,
-                            );
-                            let width = shaped.width;
-                            fragments.push(InlineFragment {
-                                range: part.start - range.start..part.end - range.start,
-                                x,
-                                width,
-                                text: Some(shaped),
-                            });
-                            x += width;
-                        }
-                        let width = cache.widths.get(span.token()).copied().unwrap_or_default();
-                        fragments.push(InlineFragment {
-                            range: local.start - range.start..local.end - range.start,
-                            x,
-                            width,
-                            text: None,
-                        });
-                        x += width;
-                        offset = local.end;
-                    }
-                    if offset < range.end {
-                        let part = offset..range.end;
-                        let shaped = window.text_system().shape_line(
-                            text[part.clone()].to_owned().into(),
-                            font_size,
-                            &runs_for_range(runs, run_offset, &part),
-                            None,
-                        );
-                        let width = shaped.width;
-                        fragments.push(InlineFragment {
-                            range: part.start - range.start..part.end - range.start,
-                            x,
-                            width,
-                            text: Some(shaped),
-                        });
-                    }
-                    lines.push(InputLine::inline(text[range].to_owned().into(), fragments));
+                    lines.push(layout_token_row(
+                        &text,
+                        range,
+                        &bidi,
+                        same_direction(&direction),
+                        &tokens,
+                        font_size,
+                        |part| runs_for_range(runs, run_offset, part),
+                        window,
+                    ));
                 }
                 let indent = state.display_map.line(row).map_or(0, |line| line.indent);
                 let wrap_indent = if indent > 0 && lines.len() > 1 {
@@ -2711,7 +2689,9 @@ impl<M: InputModeKind, R: EditorLineNumberRenderer> TextElement<M, R> {
                         .char_indices()
                         .nth(indent as usize)
                         .map_or(text.len(), |(ix, _)| ix);
-                    lines[0].x_for_index(bytes)
+                    // Bisim: the leading spaces' width, from whichever edge
+                    // the paragraph starts at.
+                    (lines[0].x_for_index(bytes) - lines[0].x_for_index(0)).abs()
                 } else {
                     px(0.)
                 };
@@ -2816,8 +2796,12 @@ impl<M: InputModeKind, R: EditorLineNumberRenderer> TextElement<M, R> {
             let spans = state.token_spans();
             let first = spans.partition_point(|s| s.range().end <= start);
             for span in spans[first..].iter().take_while(|s| s.range().start < end) {
-                if let Some(position) =
-                    layout.lines[ix].position_for_index(span.range().start - start, layout, false)
+                // Bisim: where the element is drawn, its left edge, not its
+                // start's caret (on its right where it reads right to left).
+                let local = span.range().start - start;
+                if let Some(position) = layout.lines[ix]
+                    .token_position(local, layout)
+                    .or_else(|| layout.lines[ix].position_for_index(local, layout, false))
                 {
                     placements.push((
                         state.token_context(span, layout.line_height, width),
@@ -4543,6 +4527,71 @@ fn placeholder_line_runs<'a>(
 /// Get the runs for the given range.
 ///
 /// The range is the byte range of the wrapped line.
+/// Bisim: lays out the visual row `range` (bytes of the line `text`) of a
+/// line holding inline elements (`tokens`, byte ranges of `text` in order,
+/// with their widths): its pieces left to right in the order the line's
+/// bidi resolution `bidi` gives them ([`row_pieces`]), each text piece shaped
+/// in its own run's direction, so a piece of a Persian sentence keeps its
+/// spaces and punctuation where a right-to-left reader expects them.
+/// `direction` is the paragraph's base direction, and `runs` gives the style
+/// runs of a piece of `text`. Needs Bisim's GPUI fork
+/// (`TextStyleRefinement::text_direction`).
+///
+/// [`row_pieces`]: crate::input::display_map::row_pieces
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn layout_token_row(
+    text: &str,
+    range: Range<usize>,
+    bidi: &unicode_bidi::ParagraphBidiInfo<'_>,
+    direction: unicode_bidi::Direction,
+    tokens: &[(Range<usize>, Pixels)],
+    font_size: Pixels,
+    mut runs: impl FnMut(&Range<usize>) -> Vec<TextRun>,
+    window: &mut Window,
+) -> crate::input::display_map::InputLine {
+    use crate::input::display_map::{InlineFragment, InputLine, row_pieces};
+    let ranges: Vec<Range<usize>> = tokens.iter().map(|(range, _)| range.clone()).collect();
+    let mut x = px(0.);
+    let fragments = row_pieces(bidi, range.clone(), &ranges)
+        .into_iter()
+        .map(|piece| {
+            let (width, shaped) = match piece.token {
+                Some(ix) => (tokens[ix].1, None),
+                None => {
+                    let style = gpui::TextStyleRefinement {
+                        text_direction: Some(if piece.rtl {
+                            gpui::TextDirection::Rtl
+                        } else {
+                            gpui::TextDirection::Ltr
+                        }),
+                        ..Default::default()
+                    };
+                    let line_runs = runs(&piece.range);
+                    let shaped = window.with_text_style(Some(style), |window| {
+                        window.text_system().shape_line(
+                            text[piece.range.clone()].to_owned().into(),
+                            font_size,
+                            &line_runs,
+                            None,
+                        )
+                    });
+                    (shaped.width, Some(shaped))
+                }
+            };
+            let fragment = InlineFragment {
+                range: piece.range.start - range.start..piece.range.end - range.start,
+                x,
+                width,
+                text: shaped,
+                rtl: piece.rtl,
+            };
+            x += width;
+            fragment
+        })
+        .collect();
+    InputLine::inline(text[range].to_owned().into(), fragments, direction)
+}
+
 pub(super) fn runs_for_range(
     runs: &[TextRun],
     line_offset: usize,
@@ -4803,6 +4852,98 @@ mod tests {
         AppContext as _, Context, EntityInputHandler as _, ListAlignment, ListOffset, ListState,
         Render, TestAppContext, VisualTestContext, div, list, prelude::FluentBuilder as _,
     };
+
+    /// Bisim: a row holding inline elements, laid out piece by piece in
+    /// visual order with each piece shaped in its run's direction, is as wide
+    /// as the wrapper measures it (each stretch between elements shaped
+    /// whole, `token_wrap`), so its rows break where they are drawn to fit,
+    /// in Persian, in English and where they mix. (Windows' headless
+    /// platform shapes with no-op fonts, so this borrows its real one.)
+    #[cfg(target_os = "windows")]
+    #[test]
+    fn a_row_with_chips_is_as_wide_as_the_wrapper_measures_it() {
+        use crate::input::display_map::{masked_bidi, masked_direction, masked_line};
+        let platform = gpui_platform::current_platform(false);
+        let mut cx = TestAppContext::build_with_text_system(
+            gpui::TestDispatcher::new(0),
+            None,
+            platform.text_system(),
+        );
+        let visual = cx.add_empty_window();
+        // A direction is given to the shaper only while an element draws.
+        let check = |window: &mut Window| {
+            let font = gpui::font("Segoe UI");
+            let size = px(15.);
+            let run = |len: usize| TextRun {
+                len,
+                font: font.clone(),
+                color: gpui::black(),
+                background_color: None,
+                underline: None,
+                strikethrough: None,
+            };
+            for text in [
+                "سلام <@1> خوبی؟ 😄 و <#2>",
+                "سلام abc <@1> def خوبی (۱۲)",
+                "Hi سلام <@1> خوبی, ok <#2>",
+                "hello <@1> and <#2> again",
+            ] {
+                let tokens: Vec<(Range<usize>, Pixels)> = ["<@1>", "<#2>"]
+                    .iter()
+                    .filter_map(|t| text.find(t).map(|start| (start..start + t.len(), px(37.5))))
+                    .collect();
+                let ranges: Vec<_> = tokens.iter().map(|(range, _)| range.clone()).collect();
+                let masked = masked_line(text, &ranges);
+                let row = layout_token_row(
+                    text,
+                    0..text.len(),
+                    &masked_bidi(&masked),
+                    masked_direction(&masked),
+                    &tokens,
+                    size,
+                    |part| vec![run(part.len())],
+                    window,
+                );
+                let system = window.text_system();
+                let mut measured = px(0.);
+                let mut at = 0;
+                for (range, width) in &tokens {
+                    let stretch = &text[at..range.start];
+                    measured += system
+                        .layout_line(stretch, size, &[run(stretch.len())], None)
+                        .width;
+                    measured += *width;
+                    at = range.end;
+                }
+                let stretch = &text[at..];
+                measured += system
+                    .layout_line(stretch, size, &[run(stretch.len())], None)
+                    .width;
+                assert!(
+                    (row.width - measured).abs() < px(0.5),
+                    "{text}: drawn {:?}, measured {measured:?}",
+                    row.width
+                );
+            }
+        };
+        let checked = std::rc::Rc::new(std::cell::Cell::new(false));
+        let done = checked.clone();
+        visual.draw(
+            point(px(0.), px(0.)),
+            size(px(400.), px(100.)),
+            move |_, _| {
+                gpui::canvas(
+                    move |_, window, _| {
+                        check(window);
+                        done.set(true);
+                    },
+                    |_, _, _, _| {},
+                )
+                .size_full()
+            },
+        );
+        assert!(checked.get(), "drawn");
+    }
 
     #[test]
     fn line_number_column_stays_at_three_digits_then_grows_up_to_nine() {

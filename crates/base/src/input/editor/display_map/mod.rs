@@ -9,7 +9,10 @@
 /// about `BufferPoint ↔ DisplayPoint` mapping, without worrying about internal wrap/fold complexity.
 mod display_map;
 mod inline_line;
-pub(crate) use inline_line::{InlineFragment, InputLine};
+pub(crate) use inline_line::{
+    InlineFragment, InputLine, masked_bidi, masked_direction, masked_line, row_pieces,
+    same_direction,
+};
 mod fold_map;
 mod folding;
 mod text_wrapper;

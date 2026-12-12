@@ -20,6 +20,9 @@ is. What does not, because GPUI Kit decides it itself, is patched here:
 
 - the textarea shapes each visual row as a line of its own, so a row took
   its own base direction instead of its paragraph's;
+- a row holding inline elements (a mention, an emoji) was laid out piece
+  by piece left to right in the text's order, so a Persian sentence with a
+  mention read backwards and lost the space beside it;
 - a selection was one rectangle per row, wrong where a row mixes
   directions;
 - Left and Right followed the application's direction, not the paragraph's;
@@ -66,6 +69,7 @@ layer, the component layer and a clippy allowance.
 | T | `input: Let an application give a field's placeholder its own colour` | no: could go upstream as it is |
 | U | `menu: Let an application draw a button's menu with a context menu's frame under an app's glass` | yes (F's `SurfaceGlass` turns it on) |
 | V | `button: Light a ghost button in the whole accent as Bisim's web app does under an app's glass` | yes (F's `SurfaceGlass` turns it on) |
+| W | `input: Lay out a row holding inline elements in the order the bidi algorithm reads it, each element a neutral` | yes |
 
 **A.** `crates/base/src/input/base/element.rs`, `layout_lines`. The textarea
 wraps a paragraph itself and shapes each visual row with `shape_line`. With
@@ -703,6 +707,75 @@ dark too, and a press keeps it; without the glass nothing changes. Test:
 `a_ghost_button_takes_the_whole_accent_under_an_apps_glass` (dark: half
 and the active colour without the glass, the accent for both with it).
 Run with T (above).
+
+**W.** `crates/base/src/input/base/element.rs` (`layout_token_lines`,
+the new `layout_token_row`, `prepaint_tokens`), `state.rs`
+(`range_to_bounds`), `movement.rs` (`bidi_line`, used by
+`arrows_mirrored`, `reads_rtl_at` and `text_reads_rtl`),
+`crates/base/src/input/editor/display_map/inline_line.rs` (`masked_line`,
+`masked_bidi`, `row_pieces`, and `InputLine`'s caret, click and selection)
+and `text_wrapper.rs` (`start_align`, `token_position`) (2026-12-12). A
+row holding inline elements (Bisim's mentions, channels, emoji and server
+emoji are tokens) was shaped stretch by stretch between its elements, each
+stretch on its own, and the pieces laid left to right in the text's order.
+A Persian line was fine without an element, but with one,
+«سلام @Apple Tester خوبی؟ 😄 و #general» read «خوبی؟ 😄 و #general @Apple
+Tester سلام», the space between «سلام» and the mention gone, and with two
+it was scrambled further (the screen pass of 2026-12-10, its worst Persian
+finding). Bisim's web composer, a contenteditable with `unicode-bidi:
+plaintext`, has the browser read a mention chip (a span with
+`dir="auto"`, an isolate) and an emoji (an image) as one neutral each.
+Now the line's bytes go through UAX #9 once, with each element's bytes as
+"!" (`masked_line`: a neutral, at the same offsets, as R's wrap puts
+letters there), its paragraph level from its first strong character as
+`layout_lines` takes it; each visual row is reordered on its own (L1, L2,
+`ParagraphBidiInfo::visual_runs`) and each run of one level cut at the
+elements' edges (`row_pieces`): its pieces go left to right, or right to
+left at an odd level, and each text piece is shaped in its run's
+direction through the fork's `TextStyleRefinement::text_direction`. So
+the sentence above reads from the right with its spaces kept and its «؟»
+on the left of «خوبی», Latin words around a mention in a Persian line keep
+the mention between them, and a Persian stretch in an English line reads
+from its right. The rows' pieces are then in visual order, so
+`InputLine` looks a caret's piece up by its bytes (an element's start is
+on its right at an odd level, and the row's end is the end of the piece
+the text ends in, on the left in Persian), finds the piece under a click
+by x (an element gives the side nearer the pointer), and paints a
+selection as one stretch per piece touched, joined where they meet; the
+row's width is its rightmost piece's end. `prepaint_tokens` draws an
+element from its left edge (`LineLayout::token_position`), not from its
+start's caret, which is its right edge at an odd level, and
+`range_to_bounds` runs from the leftmost end to the rightmost (it gave a
+negative width for a range read right to left). A server emoji's
+`<:name:id>` holds Latin letters, so a Persian line it opened read left
+to right; the paragraph's direction is read from the masked line too, for
+its alignment (`start_align`, through `InputLine::direction`) and for the
+arrow keys (`bidi_line`, C and G). Rows of text alone, and inputs that
+draw no elements, are untouched. Tests (`inline_line.rs`):
+`a_persian_line_reads_from_the_right_around_its_chips_with_its_spaces`,
+`latin_words_keep_a_mention_between_them_in_a_persian_line`,
+`a_persian_stretch_in_an_english_line_reads_from_its_right` (and an
+English line with chips as before),
+`an_element_is_a_neutral_whatever_its_text`,
+`each_wrapped_row_is_ordered_on_its_own`,
+`a_caret_beside_elements_stands_where_the_row_draws_them`,
+`a_click_on_an_element_takes_the_side_of_it_nearer_the_pointer`,
+`a_selection_over_elements_is_painted_where_they_are_drawn`; on Windows'
+own shaper (its headless platform shapes with no-op fonts, so these
+borrow its real text system, as R's native tests do):
+`test_a_persian_line_with_chips_reads_from_the_right` (`state.rs`: the
+sentence above with three elements in a textarea, drawn: the chips placed
+where the row puts them, right to left, the space after «سلام» a few
+pixels wide, the carets on each side of the mention on its edges, a
+selection up to the mention one stretch, a click on either half of the
+space putting the caret on that side, Left going over the mention whole,
+a copy giving the text and Backspace after the mention taking it) and
+`a_row_with_chips_is_as_wide_as_the_wrapper_measures_it` (`element.rs`:
+the pieces of four lines, Persian, mixed and English, add up to within
+half a pixel of what R measures, so a row breaks where it is drawn to
+fit). Run on Windows on 2026-12-12 against the fork at `c4df2ab`:
+`gpui-base` with the filter of S gives 661 passing and the fourteen
+failing listed under S, and nothing else.
 
 ## Not patched
 
