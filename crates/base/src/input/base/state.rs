@@ -13464,6 +13464,115 @@ mod tests {
         assert_eq!(selection(&mut cx).2, 5);
     }
 
+    /// Bisim: a masked field draws its bullets left to right, so Left and
+    /// Right, with Shift too, go the way the bullets on screen go, whatever
+    /// letters lie under them; revealed, the field reads its text again.
+    #[gpui::test]
+    fn test_masked_field_arrows_follow_the_bullets(cx: &mut TestAppContext) {
+        let view = InputView::build(cx, |state| state.masked(true));
+        let mut cx = VisualTestContext::from_window(view.window_handle.into(), cx);
+        let input = view.input;
+        // A Persian password: each letter two bytes.
+        let text = "سلام";
+        let place = |cx: &mut VisualTestContext, start: usize, end: usize| {
+            cx.update(|window, cx| {
+                input.update(cx, |state, cx| {
+                    state.set_value(text, window, cx);
+                    state.set_selected_range(start..end, cx);
+                });
+            });
+        };
+        let selection = |cx: &mut VisualTestContext| {
+            input.read_with(cx, |state, _| {
+                let sel = state.active_selection();
+                (sel.start, sel.end, sel.cursor_offset())
+            })
+        };
+        cx.update(|_, cx| crate::LayoutDirection::Ltr.set_global(cx));
+
+        // Left from the end moves back one bullet, as it looks.
+        place(&mut cx, 8, 8);
+        cx.update(|window, cx| input.update(cx, |s, cx| s.left(&MoveLeft, window, cx)));
+        assert_eq!(selection(&mut cx).2, 6);
+        cx.update(|window, cx| input.update(cx, |s, cx| s.right(&MoveRight, window, cx)));
+        assert_eq!(selection(&mut cx).2, 8);
+        // Shift+Left selects the bullet on the caret's left.
+        cx.update(|window, cx| input.update(cx, |s, cx| s.select_left(&SelectLeft, window, cx)));
+        assert_eq!(selection(&mut cx), (6, 8, 6));
+        // A selection collapses to its left end on Left, its right on Right.
+        place(&mut cx, 2, 6);
+        cx.update(|window, cx| input.update(cx, |s, cx| s.left(&MoveLeft, window, cx)));
+        assert_eq!(selection(&mut cx).2, 2);
+        place(&mut cx, 2, 6);
+        cx.update(|window, cx| input.update(cx, |s, cx| s.right(&MoveRight, window, cx)));
+        assert_eq!(selection(&mut cx).2, 6);
+
+        // Revealed, the Persian text reads right to left again (patch C).
+        cx.update(|window, cx| input.update(cx, |s, cx| s.set_masked(false, window, cx)));
+        place(&mut cx, 8, 8);
+        cx.update(|window, cx| input.update(cx, |s, cx| s.right(&MoveRight, window, cx)));
+        assert_eq!(selection(&mut cx).2, 6);
+    }
+
+    /// Bisim: a token is drawn as an element, not as its text, so a Persian
+    /// line that starts with one (a server emoji, whose text `<:name:id>`
+    /// is Latin) reads right to left: Left and Right are mirrored and a
+    /// selection collapses as in a Persian line. Shown as text (no tokens),
+    /// the same line reads left to right, as before.
+    #[gpui::test]
+    fn test_a_line_reads_without_its_tokens_text(cx: &mut TestAppContext) {
+        use crate::input::{InlineToken, InputContent};
+        let view = multi_line(cx);
+        let mut cx = VisualTestContext::from_window(view.window_handle.into(), cx);
+        let input = view.input;
+        let emoji = "<:smile:123>";
+        let text = format!("{emoji}سلام");
+        let end = text.len();
+        let place = |cx: &mut VisualTestContext, tokens: bool, start: usize, end: usize| {
+            let text = text.clone();
+            cx.update(|window, cx| {
+                input.update(cx, |state, cx| {
+                    state.set_value(text.clone(), window, cx);
+                    if tokens {
+                        let content = InputContent::new(text.clone())
+                            .with_token(0..emoji.len(), InlineToken::new("e", emoji))
+                            .unwrap();
+                        state.set_tokens(content, cx).unwrap();
+                    }
+                    state.set_selected_range(start..end, cx);
+                });
+            });
+        };
+        let cursor = |cx: &mut VisualTestContext| input.read_with(cx, |state, _| state.cursor());
+        cx.update(|_, cx| crate::LayoutDirection::Ltr.set_global(cx));
+
+        place(&mut cx, true, end, end);
+        assert!(input.read_with(&cx, |state, cx| state.arrows_mirrored(cx)));
+        // The emoji a neutral of its length (`masked_line`), as it is laid out.
+        let blanked = format!("{}سلام", "!".repeat(emoji.len()));
+        assert_eq!(
+            input.read_with(&cx, |state, _| state.line_for_direction(0)),
+            blanked
+        );
+        // Right moves back toward the line's start, as in a Persian line.
+        cx.update(|window, cx| input.update(cx, |s, cx| s.right(&MoveRight, window, cx)));
+        assert_eq!(cursor(&mut cx), end - 2);
+        // The emoji and "س" selected collapse to their left end on Left, as
+        // on screen: past the "س", where the line read from the left put the
+        // caret before the emoji.
+        place(&mut cx, true, 0, emoji.len() + 2);
+        cx.update(|window, cx| input.update(cx, |s, cx| s.left(&MoveLeft, window, cx)));
+        assert_eq!(cursor(&mut cx), emoji.len() + 2);
+
+        // As text, the Latin `<:smile:123>` comes first: left to right.
+        place(&mut cx, false, end, end);
+        assert!(!input.read_with(&cx, |state, cx| state.arrows_mirrored(cx)));
+        assert_eq!(
+            input.read_with(&cx, |state, _| state.line_for_direction(0)),
+            text
+        );
+    }
+
     /// Bisim: the byte offset of each character boundary of `text`, by
     /// character index (the browser reports offsets in characters).
     fn byte_offsets(text: &str) -> Vec<usize> {

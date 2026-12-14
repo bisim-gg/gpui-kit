@@ -2634,6 +2634,14 @@ impl<M: InputModeKind, R: EditorLineNumberRenderer> TextElement<M, R> {
             .as_ref()
             .expect("tokens measured before shaping");
         let mut run_offset = 0;
+        // Bisim: for the rows no token overlaps, shaped as `layout_lines`
+        // shapes them (below).
+        let tab_stop = tab_stop_width(
+            window.text_system(),
+            &window.text_style().font(),
+            font_size,
+            state.mode.tab_size().tab_size,
+        );
         last_layout
             .visible_buffer_lines
             .iter()
@@ -2667,11 +2675,45 @@ impl<M: InputModeKind, R: EditorLineNumberRenderer> TextElement<M, R> {
                     .collect();
                 let ranges_only: Vec<Range<usize>> =
                     tokens.iter().map(|(range, _)| range.clone()).collect();
+                // Bisim: the paragraph's direction is read from the same
+                // masked line, so a Persian line after a server emoji's
+                // `<:name:id>` reads right to left: for its alignment
+                // (`start_align`, each row's `direction`) and for the
+                // direction its rows without an element are shaped in.
                 let masked = masked_line(&text, &ranges_only);
                 let direction = masked_direction(&masked);
                 let bidi = masked_bidi(&masked);
+                let row_direction = paragraph_direction(same_direction(&direction));
                 let mut lines: SmallVec<[InputLine; 1]> = SmallVec::new();
                 for range in ranges {
+                    // Bisim: a row no element overlaps is shaped as a row of a
+                    // box without elements (`layout_lines`): in its
+                    // paragraph's direction (A), its selection in pieces (B)
+                    // and its tabs widened (E). Shaped bare, a Persian
+                    // paragraph's row that starts with a Latin word read left
+                    // to right, its words out of order, once any line held an
+                    // element. A row holding one is laid out piece by piece
+                    // in the order the bidi algorithm reads the whole line
+                    // (`layout_token_row`).
+                    if !ranges_only
+                        .iter()
+                        .any(|token| token.start < range.end && token.end > range.start)
+                    {
+                        let sub_line: SharedString = text[range.clone()].to_owned().into();
+                        let part_runs = runs_for_range(runs, run_offset, &range);
+                        let part_runs = align_runs_to_char_boundaries(&sub_line, &part_runs)
+                            .unwrap_or(part_runs);
+                        let mut shaped = window.with_text_style(row_direction.clone(), |window| {
+                            window
+                                .text_system()
+                                .shape_line(sub_line, font_size, &part_runs, None)
+                        });
+                        expand_tabs(&mut shaped, tab_stop);
+                        let mut line = InputLine::from(shaped);
+                        line.direction = Some(same_direction(&direction));
+                        lines.push(line);
+                        continue;
+                    }
                     lines.push(layout_token_row(
                         &text,
                         range,
@@ -2690,8 +2732,8 @@ impl<M: InputModeKind, R: EditorLineNumberRenderer> TextElement<M, R> {
                         .nth(indent as usize)
                         .map_or(text.len(), |(ix, _)| ix);
                     // Bisim: the leading spaces' width, from whichever edge
-                    // the paragraph starts at.
-                    (lines[0].x_for_index(bytes) - lines[0].x_for_index(0)).abs()
+                    // the paragraph starts at, not the x after them.
+                    leading_width(|ix| lines[0].x_for_index(ix), bytes)
                 } else {
                     px(0.)
                 };
@@ -2995,7 +3037,8 @@ impl<M: InputModeKind, R: EditorLineNumberRenderer> TextElement<M, R> {
                     .nth(line_item.indent as usize)
                     .map(|(ix, _)| ix)
                     .unwrap_or(line_text.len());
-                wrapped_lines[0].x_for_index(indent_byte_len)
+                // Bisim: the spaces' width, not the x after them.
+                leading_width(|ix| wrapped_lines[0].x_for_index(ix), indent_byte_len)
             } else {
                 px(0.)
             };
@@ -4589,6 +4632,31 @@ pub(crate) fn layout_token_row(
     InputLine::inline(text[range].to_owned().into(), fragments, direction)
 }
 
+/// Bisim: the base direction a paragraph's rows are shaped with, from its
+/// first strong character's (`unicode_bidi::get_base_direction`), as
+/// `layout_lines` takes it (`TextStyleRefinement::text_direction`, the
+/// fork's); `None` for a paragraph with none.
+fn paragraph_direction(reads: unicode_bidi::Direction) -> Option<gpui::TextStyleRefinement> {
+    match reads {
+        unicode_bidi::Direction::Rtl => Some(gpui::TextDirection::Rtl),
+        unicode_bidi::Direction::Ltr => Some(gpui::TextDirection::Ltr),
+        unicode_bidi::Direction::Mixed => None,
+    }
+    .map(|direction| gpui::TextStyleRefinement {
+        text_direction: Some(direction),
+        ..Default::default()
+    })
+}
+
+/// Bisim: how wide a row's first `bytes` are drawn (a paragraph's leading
+/// spaces, the indent of its continuation rows), wherever the row draws
+/// them: at its left on a left-to-right row, at its right end on a
+/// right-to-left one, where the x after them is nearly the row's whole
+/// width rather than theirs.
+fn leading_width(x_for_index: impl Fn(usize) -> Pixels, bytes: usize) -> Pixels {
+    (x_for_index(bytes) - x_for_index(0)).abs()
+}
+
 /// Get the runs for the given range.
 ///
 /// The range is the byte range of the wrapped line.
@@ -5025,6 +5093,168 @@ mod tests {
         let h = ceil_to_device_pixel(px(20.), 5. / 3.);
         assert!(h >= px(20.), "{h:?}");
         assert_eq!((f32::from(h) * 5. / 3.).round(), 34.);
+    }
+
+    /// Bisim: the indent of a paragraph's continuation rows is its spaces'
+    /// width, also on a right-to-left row, which draws them at its right
+    /// end: there the x after three spaces of a 100 px row is 85, which
+    /// was taken for the indent.
+    #[test]
+    fn leading_spaces_are_as_wide_as_they_are_drawn_on_either_side() {
+        let rtl = |ix: usize| px(100. - 5. * ix as f32);
+        let ltr = |ix: usize| px(5. * ix as f32);
+        assert_eq!(leading_width(rtl, 3), px(15.));
+        assert_eq!(leading_width(ltr, 3), px(15.));
+    }
+
+    /// Bisim: a Persian paragraph that starts with spaces and wraps keeps
+    /// every row inside the box, the indent on the right, where they start.
+    #[gpui::test]
+    fn a_right_to_left_paragraph_with_leading_spaces_wraps_inside_the_box(cx: &mut TestAppContext) {
+        cx.update(crate::init);
+        let text = "   این پاراگراف با سه فاصله شروع می‌شود و آن‌قدر بلند است که به سطر بعد برود";
+        let (view, cx) = cx.add_window_view(move |window, cx| {
+            ScaledTextareaHarness(
+                cx.new(|cx| crate::input::TextareaState::new(window, cx).default_value(text)),
+            )
+        });
+        let field = view.read_with(cx, |view, _| view.0.clone());
+        for _ in 0..2 {
+            cx.update(|window, cx| {
+                window.refresh();
+                window.draw(cx).clear(cx);
+            });
+        }
+        field.read_with(cx, |state, _| {
+            let layout = state.last_layout.as_ref().unwrap();
+            let line = &layout.lines[0];
+            assert_eq!(line.align, TextAlign::Right);
+            assert!(line.wrapped_lines.len() > 1, "it wraps");
+            let first = &line.wrapped_lines[0];
+            let spaces = (first.x_for_index(3) - first.x_for_index(0)).abs();
+            assert!(spaces > px(0.));
+            assert_eq!(line.wrap_indent, spaces);
+            for (row, shaped) in line.wrapped_lines.iter().enumerate() {
+                let x = line.row_x(row, layout.content_width);
+                assert!(
+                    x + shaped.width <= layout.content_width + px(0.01),
+                    "row {row} ends at {:?} in {:?}",
+                    x + shaped.width,
+                    layout.content_width
+                );
+            }
+        });
+    }
+
+    /// Bisim: once a token is in the box, a line without one is still laid
+    /// out as a line of a box without tokens, row for row: with its
+    /// paragraph's direction (patch A; a Persian paragraph's row that starts
+    /// with a Latin word read left to right, its words out of order) and its
+    /// tabs widened to their stops (patch E, which the test platform's
+    /// shaper shows: its glyphs keep their text order, so a direction moves
+    /// no caret here).
+    #[gpui::test]
+    fn lines_without_a_token_keep_their_layout_when_another_line_holds_one(
+        cx: &mut TestAppContext,
+    ) {
+        use crate::input::{InlineToken, InputContent};
+        cx.update(crate::init);
+        let paragraph =
+            "سلام Bisim دنیا Desktop خوب Native است Window پیام Kit متن Text سطر Row ".repeat(2);
+        let text = format!("@a\n{}\na\tb", paragraph.trim_end());
+        let value = text.clone();
+        let (view, cx) = cx.add_window_view(move |window, cx| {
+            ScaledTextareaHarness(cx.new(|cx| {
+                crate::input::TextareaState::new(window, cx)
+                    .rows(40)
+                    .default_value(value)
+            }))
+        });
+        let field = view.read_with(cx, |view, _| view.0.clone());
+        let draw = |cx: &mut VisualTestContext| {
+            for _ in 0..2 {
+                cx.update(|window, cx| {
+                    window.refresh();
+                    window.draw(cx).clear(cx);
+                });
+            }
+        };
+        // Each row of lines 1 and 2: its text, its width and the x of each
+        // character boundary.
+        let rows = |state: &crate::input::TextareaState| {
+            let layout = state.last_layout.as_ref().unwrap();
+            layout.lines[1..=2]
+                .iter()
+                .flat_map(|line| line.wrapped_lines.iter())
+                .map(|row| {
+                    let xs: Vec<Pixels> = (0..=row.len)
+                        .filter(|ix| row.text.is_char_boundary(*ix))
+                        .map(|ix| row.x_for_index(ix))
+                        .collect();
+                    (row.text.to_string(), row.width, xs)
+                })
+                .collect::<Vec<_>>()
+        };
+        draw(cx);
+        let plain = field.read_with(cx, |state, _| rows(state));
+        assert!(plain.len() > 3, "the paragraph wraps");
+        field.update(cx, |state, cx| {
+            let content = InputContent::new(text.clone())
+                .with_token(0..2, InlineToken::new("a", "@a"))
+                .unwrap();
+            state.set_tokens(content, cx).unwrap();
+        });
+        draw(cx);
+        field.read_with(cx, |state, _| {
+            assert!(state.tokens_visible());
+            let with_token = rows(state);
+            assert_eq!(with_token.len(), plain.len());
+            for (with_token, plain) in with_token.iter().zip(&plain) {
+                assert_eq!(with_token, plain, "laid out as without the token");
+            }
+        });
+    }
+
+    /// Bisim: a Persian line that starts with a token whose text is Latin (a
+    /// server emoji's `<:name:id>`, drawn as a picture) starts at the right,
+    /// as the line reads without the token's text; a line of Latin after one
+    /// stays on the left.
+    #[gpui::test]
+    fn a_line_starting_with_a_token_is_aligned_by_its_own_text(cx: &mut TestAppContext) {
+        use crate::input::{InlineToken, InputContent};
+        cx.update(crate::init);
+        let emoji = "<:smile:123>";
+        let text = format!("{emoji}سلام دنیا\n{emoji}hello");
+        let value = text.clone();
+        let (view, cx) = cx.add_window_view(move |window, cx| {
+            ScaledTextareaHarness(cx.new(|cx| {
+                crate::input::TextareaState::new(window, cx)
+                    .rows(4)
+                    .default_value(value)
+            }))
+        });
+        let field = view.read_with(cx, |view, _| view.0.clone());
+        let second = text.find('\n').unwrap() + 1;
+        field.update(cx, |state, cx| {
+            let content = InputContent::new(text.clone())
+                .with_token(0..emoji.len(), InlineToken::new("e", emoji))
+                .and_then(|content| {
+                    content.with_token(second..second + emoji.len(), InlineToken::new("e", emoji))
+                })
+                .unwrap();
+            state.set_tokens(content, cx).unwrap();
+        });
+        for _ in 0..2 {
+            cx.update(|window, cx| {
+                window.refresh();
+                window.draw(cx).clear(cx);
+            });
+        }
+        field.read_with(cx, |state, _| {
+            let layout = state.last_layout.as_ref().unwrap();
+            assert_eq!(layout.lines[0].align, TextAlign::Right);
+            assert_eq!(layout.lines[1].align, TextAlign::Left);
+        });
     }
 
     struct ScaledTextareaHarness(Entity<crate::input::TextareaState>);

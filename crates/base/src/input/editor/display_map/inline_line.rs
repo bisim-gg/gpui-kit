@@ -16,9 +16,10 @@ pub(crate) struct InputLine {
     pub(crate) len: usize,
     pub(crate) width: Pixels,
     pub(crate) text: SharedString,
-    /// Bisim: the base direction of the paragraph a row holding inline
-    /// elements belongs to, read with each element as a neutral character
-    /// (`masked_line`); `None` for a row of text alone, read from its text.
+    /// Bisim: the base direction of the paragraph a row belongs to in an
+    /// input that draws inline elements, read with each element as a neutral
+    /// character (`masked_line`), on its rows of text alone too; `None` for
+    /// a row of an input without them, read from its text.
     pub(crate) direction: Option<unicode_bidi::Direction>,
     content: Content,
 }

@@ -297,11 +297,18 @@ impl<M: InputModeKind> InputBaseState<M> {
         if self.is_code_editor() {
             return false;
         }
+        // Bisim: a masked field draws its bullets left to right, whatever
+        // the letters under them read, so its arrows follow the layout
+        // direction, as on screen; a revealed one reads its text again.
+        if self.masked {
+            return crate::LayoutDirection::global(cx).is_rtl();
+        }
         // Bisim: the paragraph the caret is in decides, by its first strong
         // character, as `LineLayout::start_align` aligns it; one with no
-        // strong character follows the layout direction.
+        // strong character follows the layout direction. A token's text
+        // does not count (`line_for_direction`).
         let row = self.text.offset_to_point(self.cursor()).row;
-        let line = self.bidi_line(row);
+        let line = self.line_for_direction(row);
         match unicode_bidi::get_base_direction(line.as_str()) {
             unicode_bidi::Direction::Rtl => true,
             unicode_bidi::Direction::Ltr => false,
@@ -350,10 +357,14 @@ impl<M: InputModeKind> InputBaseState<M> {
         if left != rtl { sel.start } else { sel.end }
     }
 
-    /// Bisim: the direction at `offset` for [`Self::collapsed_by_arrow`].
+    /// Bisim: the direction at `offset` for [`Self::collapsed_by_arrow`]:
+    /// left to right in a masked field, whose bullets read so.
     fn reads_rtl_at(&self, offset: usize) -> bool {
+        if self.masked {
+            return false;
+        }
         let point = self.text.offset_to_point(offset);
-        let line = self.bidi_line(point.row);
+        let line = self.line_for_direction(point.row);
         let bidi = unicode_bidi::BidiInfo::new(&line, None);
         let Some(paragraph) = bidi.paragraphs.first() else {
             return false;
@@ -366,32 +377,17 @@ impl<M: InputModeKind> InputBaseState<M> {
         }
     }
 
-    /// Bisim: line `row` as the bidi algorithm reads it where the input
-    /// draws inline elements: each element a neutral (`masked_line`), as the
-    /// row is laid out, so a line opening with a server emoji's `<:name:id>`
-    /// before Persian words still reads from the right.
-    pub(super) fn bidi_line(&self, row: usize) -> String {
-        let line: String = self.text.slice_line(row).into();
-        if !self.tokens_visible() {
-            return line;
-        }
-        let start = self.text.line_start_offset(row);
-        let spans = self.token_spans();
-        let first = spans.partition_point(|span| span.range().end <= start);
-        let tokens: Vec<_> = spans[first..]
-            .iter()
-            .take_while(|span| span.range().start < start + line.len())
-            .map(|span| {
-                span.range().start.saturating_sub(start)..(span.range().end - start).min(line.len())
-            })
-            .collect();
-        crate::input::display_map::masked_line(&line, &tokens)
-    }
-
-    /// Bisim: whether the text's first strong character reads right to left.
+    /// Bisim: whether the text's first strong character reads right to left;
+    /// never in a masked field, whose bullets read left to right.
     fn text_reads_rtl(&self) -> bool {
+        if self.masked {
+            return false;
+        }
         (0..self.text.lines_len())
-            .map(|row| unicode_bidi::get_base_direction(self.bidi_line(row).as_str()))
+            .map(|row| {
+                let line = self.line_for_direction(row);
+                unicode_bidi::get_base_direction(line.as_str())
+            })
             .find(|direction| *direction != unicode_bidi::Direction::Mixed)
             == Some(unicode_bidi::Direction::Rtl)
     }

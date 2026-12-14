@@ -70,6 +70,10 @@ layer, the component layer and a clippy allowance.
 | U | `menu: Let an application draw a button's menu with a context menu's frame under an app's glass` | yes (F's `SurfaceGlass` turns it on) |
 | V | `button: Light a ghost button in the whole accent as Bisim's web app does under an app's glass` | yes (F's `SurfaceGlass` turns it on) |
 | W | `input: Lay out a row holding inline elements in the order the bidi algorithm reads it, each element a neutral`, `input: Keep runs_for_range's doc comment on it, not on W's layout_token_row` | yes |
+| X | `input: Arrow keys in a masked field go the way its bullets do` | no: could go upstream as it is |
+| Y | `input: Indent a right-to-left paragraph's continuation rows from the right, by its spaces' width` | no: could go upstream as it is |
+| Z | `input: Lay out a row without inline elements as a row of a text without them, once any line holds one` | yes (A's direction) |
+| AA | `input: Read a line's direction without its inline elements' text` | no for the arrows; the shaping of Z's rows yes |
 
 **A.** `crates/base/src/input/base/element.rs`, `layout_lines`. The textarea
 wraps a paragraph itself and shapes each visual row with `shape_line`. With
@@ -711,7 +715,8 @@ Run with T (above).
 **W.** `crates/base/src/input/base/element.rs` (`layout_token_lines`,
 the new `layout_token_row`, `prepaint_tokens`), `state.rs`
 (`range_to_bounds`), `movement.rs` (`bidi_line`, used by
-`arrows_mirrored`, `reads_rtl_at` and `text_reads_rtl`),
+`arrows_mirrored`, `reads_rtl_at` and `text_reads_rtl`; since the merge
+with AA, `inline_tokens.rs`'s `line_for_direction`),
 `crates/base/src/input/editor/display_map/inline_line.rs` (`masked_line`,
 `masked_bidi`, `row_pieces`, and `InputLine`'s caret, click and selection)
 and `text_wrapper.rs` (`start_align`, `token_position`) (2026-12-12). A
@@ -751,7 +756,8 @@ negative width for a range read right to left). A server emoji's
 to right; the paragraph's direction is read from the masked line too, for
 its alignment (`start_align`, through `InputLine::direction`) and for the
 arrow keys (`bidi_line`, C and G). Rows of text alone, and inputs that
-draw no elements, are laid out as before. No public API is added or
+draw no elements, are laid out as before (since the merge, a line's rows
+with no element are Z's text rows). No public API is added or
 changed in shape, but one answers differently for every input:
 `InputBaseState::range_to_bounds` gives a box from a range's leftmost end
 to its rightmost, where a range whose start lies right of its end (one
@@ -785,6 +791,108 @@ pass (882); `cargo clippy -p gpui-base --features gpui-fast,test-support
 --lib --tests` reports only two `redundant_clone` errors in files W does
 not touch (`resizable/mod.rs` and `text/inline.rs`, upstream's since
 `v0.11.0`), and is clean with that lint allowed.
+
+**X.** `crates/base/src/input/base/movement.rs`, `arrows_mirrored`,
+`reads_rtl_at` and `text_reads_rtl` (2026-12-10, on `kit/n12-bugs`, which
+ran beside `kit/n11-api` and called X to AA W to Z; they took these
+letters when the two met on 2026-12-14). A masked field (a
+password) draws bullets, laid out left to right, but C read the arrows'
+direction from the hidden text: a Persian password mirrored them, so Left
+moved the caret right on screen (from the end it did not move at all)
+and Shift with an arrow selected the other way. While masked, the arrows
+follow the layout direction, as an all-neutral line under C does, and a
+selection collapses as a left-to-right one; revealed, C reads the text
+again. Test: `test_masked_field_arrows_follow_the_bullets` (it failed
+before, Left leaving the caret at the end). Run on Windows on 2026-12-12
+against the fork at `f9e7878`: `gpui-base -- input::` 499 pass, and the
+eight input tests of the known thirteen fail, as before.
+
+**Y.** `crates/base/src/input/base/element.rs` (`leading_width`, used by
+`layout_lines` and `layout_token_lines`) and
+`crates/base/src/input/editor/display_map/text_wrapper.rs`
+(`LineLayout::row_x`), 2026-12-10. Under `WrappingIndent::Same` (the
+textarea's default) a paragraph that starts with spaces indents its
+continuation rows by them. The indent was row 0's x after the spaces,
+which on a right-to-left row, where the spaces sit at the right end, is
+nearly the row's whole width, and `row_x` added it on the left of a
+right-aligned row: a Persian paragraph typed after a space drew its
+second row on past the box's right edge, with the caret, out of sight.
+The indent is now the spaces' width wherever the row draws them, and a
+right-aligned row takes it from its right end; left-aligned and centred
+rows are as before. Tests: `a_right_aligned_rows_indent_is_on_its_right`,
+`leading_spaces_are_as_wide_as_they_are_drawn_on_either_side` and
+`a_right_to_left_paragraph_with_leading_spaces_wraps_inside_the_box`
+(each failed with the old code: a 40 px row start for 0, an indent of
+85 px for 15, and of 182 px for the three spaces' 29). Bisim's web box
+has no hanging indent at all (its continuation rows start at the edge);
+an app that wants that sets `WrappingIndent::None`. Run on Windows on
+2026-12-12 against the fork at `f9e7878`: `gpui-base -- input::` 502
+pass and the same eight fail. W took the token site's indent the same
+way; since the merge (2026-12-14) both sites call `leading_width`.
+
+**Z.** `crates/base/src/input/base/element.rs`, `layout_token_lines`
+(2026-12-10). Once any line held an inline element (Bisim's mention
+chips and emoji are tokens), every line went through the token layout:
+each row shaped bare, with no paragraph direction, one rectangle for a
+selection and no tab widening, so A, B and E were lost on lines with no
+token at all. A Persian paragraph's row that started with a Latin word
+read left to right, its words out of order, and a selection in a mixed
+row lit characters not selected. A row no element overlaps is now shaped
+as `layout_lines` shapes it (its paragraph's direction,
+`paragraph_direction`; `expand_tabs`; a text row, so B's pieces), and a
+row that holds an element is laid out as before (its order in a
+right-to-left paragraph is W's). Test:
+`lines_without_a_token_keep_their_layout_when_another_line_holds_one`:
+lines 1 and 2 of a box laid out row for row as without the token on
+line 0 (a tab's row and every caret x; the test platform's shaper keeps
+glyphs in text order, so the direction itself was seen in Bisim's app).
+It failed before (the last caret of a row at the row's width, the tab
+not widened). Run on Windows on 2026-12-12 against the fork at
+`f9e7878`: `gpui-base -- input::` 503 pass and the same eight fail.
+Since the merge with W (2026-12-14), a row of such a line that no
+element overlaps is still this text row, and a row holding one is laid
+out by W's bidi pieces (`layout_token_row`); W alone laid out every row
+of the line by its pieces, with no tab widened. A text row of a line in
+an input that draws elements carries its paragraph's direction
+(`InputLine::direction`, read from W's masked line), as W's rows do, so
+`start_align` reads every row of the line alike.
+
+**AA.** `crates/base/src/input/base/inline_tokens.rs`
+(`line_for_direction`), `movement.rs` (`arrows_mirrored`, `reads_rtl_at`,
+`text_reads_rtl`) and `element.rs` (`layout_token_lines`), 2026-12-10.
+An inline element's text is what the box holds, not what it draws: Bisim's server emoji is `<:name:id>` drawn as a picture. C, G and
+`start_align` read a line's direction from its text, so a Persian line
+that started with a server emoji read left to right: aligned left, its
+arrows not mirrored, a selection collapsing as in an English line, where
+the web's box (a picture, no text) reads it right to left. A line's
+direction is now read with each shown element's bytes as a neutral, the
+same length so offsets hold, for the arrows, the selection's collapse,
+the alignment (`layout_token_lines` gives it to the line's rows) and
+the direction Z shapes the line's other rows with. A mention chip's text
+(`<@id>`) holds no letter and read the same either way; elements that
+are not shown (a masked field, a secret presentation) read as text, as
+they are drawn. Tests: `test_a_line_reads_without_its_tokens_text` and
+`a_line_starting_with_a_token_is_aligned_by_its_own_text` (each failed
+before: not mirrored, aligned left). Run on Windows on 2026-12-12 against
+the fork at `f9e7878`: `gpui-base -- input::` 505 pass and the same eight
+fail. W read a line's direction the same way (`bidi_line`, each element
+"!"), and the merge of 2026-12-14 keeps one reading:
+`line_for_direction` gives W's `masked_line` (an element and a paragraph
+separator as "!", where this patch blanked an element to spaces; both
+are neutrals, so every direction read is the same), the arrows and the
+selection's collapse read it, and `layout_token_lines` reads the
+paragraph's direction from the masked line it lays the rows out with.
+The alignment comes from each row's `direction` (W's); this patch's
+`LineLayout::reads_rtl`, which carried it before, is gone.
+
+Merged on 2026-12-14 (`night/2026-12-14`, W with X to AA as above), run
+on Windows against the fork's `night/2026-12-14` (`f9e7878` with the
+baseline lane's commits): `gpui-base` with the filter of S and
+`selectable_text` added gives 668 passing (W's 661 and the seven of X to
+AA) and the fourteen failing listed under S, and nothing else; every test
+of both branches is there by name. `gpui-component`'s lib tests pass
+(882), and `cargo clippy -p gpui-base --features gpui-fast,test-support
+--lib --tests` reports only W's two upstream `redundant_clone` errors.
 
 ## Not patched
 
