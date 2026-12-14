@@ -20,6 +20,9 @@ is. What does not, because GPUI Kit decides it itself, is patched here:
 
 - the textarea shapes each visual row as a line of its own, so a row took
   its own base direction instead of its paragraph's;
+- a row holding inline elements (a mention, an emoji) was laid out piece
+  by piece left to right in the text's order, so a Persian sentence with a
+  mention read backwards and lost the space beside it;
 - a selection was one rectangle per row, wrong where a row mixes
   directions;
 - Left and Right followed the application's direction, not the paragraph's;
@@ -62,6 +65,11 @@ layer, the component layer and a clippy allowance.
 | P | `menu: Draw a context menu's frame, its rows' corners and its submenus as Bisim's web app does under an app's glass`, `menu: Work out where a submenu opens under an app's glass in a function of its own, and test it` | yes (F's `SurfaceGlass` turns it on) |
 | Q | `menu: Turn a context menu to the pointer's other side as Bisim's web app does under an app's glass`, `menu: Keep a context menu with no room above or below the pointer at the window's foot, as Bisim's web app does under an app's glass (Q, second commit)` | yes (F's `SurfaceGlass` turns it on) |
 | R | `input: Wrap a row holding inline elements by the width it is drawn at, as a row without them` | no: could go upstream as it is |
+| S | `text_selection: Write the window's selection state in the layer's prepaint only the first time` | no: could go upstream as it is |
+| T | `input: Let an application give a field's placeholder its own colour` | no: could go upstream as it is |
+| U | `menu: Let an application draw a button's menu with a context menu's frame under an app's glass` | yes (F's `SurfaceGlass` turns it on) |
+| V | `button: Light a ghost button in the whole accent as Bisim's web app does under an app's glass` | yes (F's `SurfaceGlass` turns it on) |
+| W | `input: Lay out a row holding inline elements in the order the bidi algorithm reads it, each element a neutral`, `input: Keep runs_for_range's doc comment on it, not on W's layout_token_row` | yes |
 
 **A.** `crates/base/src/input/base/element.rs`, `layout_lines`. The textarea
 wraps a paragraph itself and shapes each visual row with `shape_line`. With
@@ -627,6 +635,157 @@ Windows on 2026-12-11 against the fork at `c4df2ab`: `gpui-base` with the
 filter and `scroll_bounce` gives the same thirteen failing as before and
 nothing else, the two new tests passing.
 
+**S.** `crates/base/src/text_selection.rs`, `retain_text_selection_state`
+(2026-12-12). `TextSelectionLayer` prepaints whenever anything inside an
+app's `Root` draws, and its prepaint updated `WindowSelectionState` every
+time, only to fill its mouse lifecycle (the window's bounds and activation
+observed) the first time. Under Bisim's GPUI fork an update is a change:
+every view that read the state was built again with it, so in Bisim's
+desktop app a caret blinking or a timer ticking built the channel and its
+message rows again on each frame (measured on 2026-12-10 in a local copy:
+a frame under load 7.6 to 1.6 ms, the main thread's busy share with the
+caret blinking 0.9 to 0.6%; the app's README, "What drawing only what
+changed saves while idle"). The state is read first now and updated only
+while the lifecycle is empty. Test:
+`the_layer_drawn_again_writes_the_state_only_once` (the root drawn five
+times writes it once; six times without the change), and a selection
+across two texts still works after it. Run on Windows on 2026-12-12
+against the fork at `c4df2ab`: `gpui-base` with the filter of "Testing
+against Bisim's GPUI fork" and `scroll_bounce` and `text_selection` added
+gives the thirteen failing as before and
+`selectable_text::tests::a_press_on_an_element_marked_keep_text_selection_keeps_it`,
+which fails the same without S (its uncached control is replayed, not
+drawn, on the fork), and nothing else.
+
+**T.** `crates/component/src/input/input.rs`, `textarea.rs`, `state.rs`;
+`crates/base/src/input/base/state.rs`, `element.rs` (2026-12-12). A
+field's placeholder was always the theme's muted foreground. Bisim's web
+app draws some lighter: its message box at `text-muted-foreground/60`, a
+dialog's own fields at `/70`, a bare `<textarea>` at half the text colour
+(Tailwind's preflight). `Input::placeholder_color(color)` and
+`Textarea::placeholder_color(color)` (public, additive, opt-in) paint it in
+that colour; a field not given one keeps the muted foreground. The colour
+is projected onto the state at every render in the update that projects
+the editor style (no second update a frame), so a build without it goes
+back to the muted foreground, and Base's
+`InputBaseState::set_placeholder_color(Option<Hsla>)` and
+`placeholder_color()` carry it to the paint, where a disabled field still
+dims it to half. `InputEditorStyle` keeps its shape (a field added to it
+would break a consumer that builds one whole). Test:
+`a_placeholder_colour_is_projected_at_every_render` (an Input and a
+Textarea, none, then 60% of the muted colour, then none again). Run on
+Windows on 2026-12-12 against the fork at `c4df2ab`: all of
+`gpui-component`'s lib tests pass (882, the four of T, U and V
+included), and `gpui-base` gives the failures listed under S and nothing
+else.
+
+**U.** `crates/component/src/menu/popup_menu.rs` (2026-12-12). Under P a
+menu takes the web's `ContextMenu` frame (`p-1.5`, `rounded-xl`, its
+submenus 6px in) only when GPUI Kit's `ContextMenu` opened it; a menu a
+button opens through `DropdownMenu` keeps a select list's (`p-1`,
+`rounded-lg`). Bisim's web app opens a button's menu (a channel's bell,
+the message box's +, a role's More) with its `ContextMenu`, so those stood
+2px tighter and with smaller corners than the web's.
+`PopupMenu::context_menu_frame(bool)` (public, additive, opt-in) asks for
+a context menu's frame; the submenus follow it as they follow a context
+menu's (P). A menu `ContextMenu` opens has it whatever the switch says,
+and without the glass nothing changes. Tests:
+`a_menu_asked_for_a_context_menus_frame_is_drawn_as_one` (its row 6px in
+from the frame's top and 16px from its side, its submenu marked) and
+`a_menu_not_asked_for_a_context_menus_frame_keeps_a_lists` (4px and 14px).
+Run with T (above).
+
+**V.** `crates/component/src/button/button.rs`, `hovered` and `active`
+(2026-12-12). GPUI Kit's ghost button takes half the accent under the
+pointer in dark (shadcn/ui's `dark:hover:bg-accent/50`) and the button's
+active colour while pressed. Bisim's web app's `ghost` is
+`hover:bg-accent` in both modes and has no pressed colour of its own, so
+in dark its hover was darker than the web's (Report a bug's Cancel over
+the dialog: 30,33,40 against the web's 38,42,51, the accent itself). Under
+an app's glass (`styled::web_look`, as M) the hover is the whole accent in
+dark too, and a press keeps it; without the glass nothing changes. Test:
+`a_ghost_button_takes_the_whole_accent_under_an_apps_glass` (dark: half
+and the active colour without the glass, the accent for both with it).
+Run with T (above).
+
+**W.** `crates/base/src/input/base/element.rs` (`layout_token_lines`,
+the new `layout_token_row`, `prepaint_tokens`), `state.rs`
+(`range_to_bounds`), `movement.rs` (`bidi_line`, used by
+`arrows_mirrored`, `reads_rtl_at` and `text_reads_rtl`),
+`crates/base/src/input/editor/display_map/inline_line.rs` (`masked_line`,
+`masked_bidi`, `row_pieces`, and `InputLine`'s caret, click and selection)
+and `text_wrapper.rs` (`start_align`, `token_position`) (2026-12-12). A
+row holding inline elements (Bisim's mentions, channels, emoji and server
+emoji are tokens) was shaped stretch by stretch between its elements, each
+stretch on its own, and the pieces laid left to right in the text's order.
+A Persian line was fine without an element, but with one,
+«سلام @Apple Tester خوبی؟ 😄 و #general» read «خوبی؟ 😄 و #general @Apple
+Tester سلام», the space between «سلام» and the mention gone, and with two
+it was scrambled further (the screen pass of 2026-12-10, its worst Persian
+finding). Bisim's web composer, a contenteditable with `unicode-bidi:
+plaintext`, has the browser read a mention chip (a span with
+`dir="auto"`, an isolate) and an emoji (an image) as one neutral each.
+Now the line's bytes go through UAX #9 once, with each element's bytes as
+"!" (`masked_line`: a neutral, at the same offsets, as R's wrap puts
+letters there), its paragraph level from its first strong character as
+`layout_lines` takes it; each visual row is reordered on its own (L1, L2,
+`ParagraphBidiInfo::visual_runs`) and each run of one level cut at the
+elements' edges (`row_pieces`): its pieces go left to right, or right to
+left at an odd level, and each text piece is shaped in its run's
+direction through the fork's `TextStyleRefinement::text_direction`. So
+the sentence above reads from the right with its spaces kept and its «؟»
+on the left of «خوبی», Latin words around a mention in a Persian line keep
+the mention between them, and a Persian stretch in an English line reads
+from its right. The rows' pieces are then in visual order, so
+`InputLine` looks a caret's piece up by its bytes (an element's start is
+on its right at an odd level, and the row's end is the end of the piece
+the text ends in, on the left in Persian), finds the piece under a click
+by x (an element gives the side nearer the pointer), and paints a
+selection as one stretch per piece touched, joined where they meet; the
+row's width is its rightmost piece's end. `prepaint_tokens` draws an
+element from its left edge (`LineLayout::token_position`), not from its
+start's caret, which is its right edge at an odd level, and
+`range_to_bounds` runs from the leftmost end to the rightmost (it gave a
+negative width for a range read right to left). A server emoji's
+`<:name:id>` holds Latin letters, so a Persian line it opened read left
+to right; the paragraph's direction is read from the masked line too, for
+its alignment (`start_align`, through `InputLine::direction`) and for the
+arrow keys (`bidi_line`, C and G). Rows of text alone, and inputs that
+draw no elements, are laid out as before. No public API is added or
+changed in shape, but one answers differently for every input:
+`InputBaseState::range_to_bounds` gives a box from a range's leftmost end
+to its rightmost, where a range whose start lies right of its end (one
+read right to left, or one over two rows) gave a negative width. Tests
+(`inline_line.rs`):
+`a_persian_line_reads_from_the_right_around_its_chips_with_its_spaces`,
+`latin_words_keep_a_mention_between_them_in_a_persian_line`,
+`a_persian_stretch_in_an_english_line_reads_from_its_right` (and an
+English line with chips as before),
+`an_element_is_a_neutral_whatever_its_text`,
+`each_wrapped_row_is_ordered_on_its_own`,
+`a_caret_beside_elements_stands_where_the_row_draws_them`,
+`a_click_on_an_element_takes_the_side_of_it_nearer_the_pointer`,
+`a_selection_over_elements_is_painted_where_they_are_drawn`; on Windows'
+own shaper (its headless platform shapes with no-op fonts, so these
+borrow its real text system, as R's native tests do):
+`test_a_persian_line_with_chips_reads_from_the_right` (`state.rs`: the
+sentence above with three elements in a textarea, drawn: the chips placed
+where the row puts them, right to left, the space after «سلام» a few
+pixels wide, the carets on each side of the mention on its edges, a
+selection up to the mention one stretch, a click on either half of the
+space putting the caret on that side, Left going over the mention whole,
+a copy giving the text and Backspace after the mention taking it) and
+`a_row_with_chips_is_as_wide_as_the_wrapper_measures_it` (`element.rs`:
+the pieces of four lines, Persian, mixed and English, add up to within
+half a pixel of what R measures, so a row breaks where it is drawn to
+fit). Run on Windows on 2026-12-12 against the fork at `c4df2ab`:
+`gpui-base` with the filter of S gives 661 passing and the fourteen
+failing listed under S, and nothing else; `gpui-component`'s lib tests
+pass (882); `cargo clippy -p gpui-base --features gpui-fast,test-support
+--lib --tests` reports only two `redundant_clone` errors in files W does
+not touch (`resizable/mod.rs` and `text/inline.rs`, upstream's since
+`v0.11.0`), and is clean with that lint allowed.
+
 ## Not patched
 
 Left to the app, or still open:
@@ -640,11 +799,9 @@ Left to the app, or still open:
   from where the fork's mirroring draws it.
 - Tooltips, `Select`, date pickers, sheets and notifications were not
   checked for right to left.
-- Under P, a menu a button opens through `DropdownMenu` keeps 4px round
-  its rows, the web's `Select`'s, where a button's menu of the web's is
-  its `ContextMenu` with 6px: telling them apart needs a switch on GPUI
-  Kit's public API. `DropdownMenu` also takes no gap, so a dropdown hangs
-  0.25rem under its trigger's corner with its frame outside that corner.
+- `DropdownMenu` takes no gap, so a dropdown hangs 0.25rem under its
+  trigger's corner with its frame outside that corner (U gives a button's
+  menu the web's frame, not its place).
 - A menu's hover colour (GPUI Kit's accent, a grey in Bisim's app, where
   the web lights a row in its primary colour) and a button's sizes stay
   GPUI Kit's: decisions of the app's, not the fork's.

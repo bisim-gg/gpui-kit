@@ -581,6 +581,9 @@ pub struct InputBaseState<M: InputModeKind> {
     /// its default mask when the user has not made an explicit choice.
     pub(super) mask_pattern_set: bool,
     pub(super) placeholder: SharedString,
+    /// Bisim: the placeholder's colour, `None` for the editor style's muted
+    /// foreground (see [`Self::set_placeholder_color`]).
+    pub(super) placeholder_color: Option<Hsla>,
 
     /// Diagnostic currently requested by pointer hover; applications render it.
     pub(super) diagnostic_popover: Option<Rc<crate::input::DiagnosticEntry>>,
@@ -1065,6 +1068,7 @@ impl<M: InputModeKind> InputBaseState<M> {
             editor_paddings: Edges::default(),
             deferred_scroll_offset: None,
             placeholder: SharedString::default(),
+            placeholder_color: None,
             mask_pattern: MaskPattern::default(),
             mask_pattern_set: false,
             editor_style: InputEditorStyle::default(),
@@ -1167,6 +1171,21 @@ impl<M: InputModeKind> InputBaseState<M> {
     pub fn set_editor_style(&mut self, style: InputEditorStyle) {
         self.editor_style = style.clone();
         self.projected_editor_style = style;
+    }
+
+    /// Bisim: paint the placeholder in `color`, or in the editor style's
+    /// muted foreground with `None` (the default). A disabled input still
+    /// dims it to half. Like [`Self::set_editor_style`], this does not
+    /// notify: it is projected at every render.
+    pub fn set_placeholder_color(&mut self, color: Option<Hsla>) {
+        self.placeholder_color = color;
+    }
+
+    /// Bisim: the colour the placeholder is painted in, before a disabled
+    /// input dims it.
+    pub fn placeholder_color(&self) -> Hsla {
+        self.placeholder_color
+            .unwrap_or(self.editor_style.muted_foreground)
     }
 
     /// Draws a placeholder right after the text of each folded line, given its
@@ -4542,9 +4561,13 @@ impl<M: InputModeKind> InputBaseState<M> {
             return None;
         };
 
+        // Bisim: a range that reads right to left starts on its right, so
+        // the box runs from the leftmost of its ends to the rightmost.
         Some(Bounds::from_corners(
-            last_bounds.origin + start_pos,
-            last_bounds.origin + end_pos + point(px(0.), last_layout.line_height),
+            last_bounds.origin + point(start_pos.x.min(end_pos.x), start_pos.y),
+            last_bounds.origin
+                + point(start_pos.x.max(end_pos.x), end_pos.y)
+                + point(px(0.), last_layout.line_height),
         ))
     }
 
@@ -6239,6 +6262,153 @@ mod tests {
         view.input.read_with(&visual, |state, _| {
             assert_eq!(state.selected_range(), 7..13, "a click selects the token");
         });
+    }
+
+    /// Bisim: a Persian line holding a mention, an emoji and a channel, laid
+    /// out by Windows' own shaper as Bisim's app draws it, reads from the
+    /// right with its spaces kept, as the browser lays out Bisim's web
+    /// composer; and the caret, a click, a selection, a copy and Backspace
+    /// work across the chips. (Windows' headless platform shapes with no-op
+    /// fonts, so this borrows its real text system.)
+    #[cfg(target_os = "windows")]
+    #[test]
+    fn test_a_persian_line_with_chips_reads_from_the_right() {
+        use crate::input::{InlineToken, InlineTokenPresentation, InputContent};
+        let platform = gpui_platform::current_platform(false);
+        let mut cx = TestAppContext::build_with_text_system(
+            gpui::TestDispatcher::new(0),
+            None,
+            platform.text_system(),
+        );
+        let cx = &mut cx;
+        cx.update(crate::init);
+        const TEXT: &str = "سلام <@1> خوبی؟ 😄 و <#2>";
+        let at = |needle: &str| {
+            let start = TEXT.find(needle).unwrap();
+            start..start + needle.len()
+        };
+        let (mention, emoji, channel) = (at("<@1>"), at("😄"), at("<#2>"));
+        let view = InputView::build_textarea(cx, |state| state.rows(2));
+        view.window_handle
+            .update(cx, |_, window, cx| {
+                view.input.update(cx, |state, cx| {
+                    let content = InputContent::new(TEXT)
+                        .with_token(mention.clone(), InlineToken::new("1", "<@1>"))
+                        .and_then(|c| c.with_token(emoji.clone(), InlineToken::new("e", "😄")))
+                        .and_then(|c| c.with_token(channel.clone(), InlineToken::new("2", "<#2>")))
+                        .unwrap();
+                    state.set_value(content, window, cx);
+                    state.set_token_presentation(
+                        InlineTokenPresentation::default()
+                            .token(|_, _, _| div().w(px(40.)).h(px(16.))),
+                    );
+                });
+            })
+            .unwrap();
+        let mut visual = VisualTestContext::from_window(view.window_handle.into(), cx);
+        visual.update(|window, cx| window.draw(cx).clear(cx));
+
+        // Where the row puts each caret and chip, and the window's x of the
+        // row's origin (the chips' placed bounds are in the window).
+        let (caret, chip, origin, y) = view.input.read_with(&visual, |state, _| {
+            let layout = state.last_layout.as_ref().unwrap();
+            let line = &layout.lines[0];
+            assert_eq!(line.wrapped_lines.len(), 1, "one row");
+            let caret: Vec<Pixels> = (0..=TEXT.len())
+                .map(|ix| {
+                    line.position_for_index(ix, layout, false)
+                        .map_or(px(-1.), |p| p.x)
+                })
+                .collect();
+            let chip = |start: usize| line.token_position(start, layout).unwrap().x;
+            let chips = [chip(mention.start), chip(emoji.start), chip(channel.start)];
+            let placed = |start: usize| state.token_bounds[&start];
+            let origin = placed(mention.start).left() - chips[0];
+            for (start, x) in [mention.start, emoji.start, channel.start]
+                .into_iter()
+                .zip(chips)
+            {
+                assert!(
+                    (placed(start).left() - origin - x).abs() < px(0.5),
+                    "the chip at {start} is drawn where its row puts it"
+                );
+            }
+            (caret, chips, origin, placed(mention.start).center().y)
+        });
+        let [mention_x, emoji_x, channel_x] = chip;
+        let close = |a: Pixels, b: Pixels| (a - b).abs() < px(0.5);
+
+        // Left to right as drawn: the channel, «و», the emoji, «خوبی؟», the
+        // mention, then «سلام» at the start, on the right.
+        assert!(channel_x + px(40.) <= emoji_x, "{chip:?}");
+        assert!(emoji_x + px(40.) <= mention_x, "{chip:?}");
+        let salam = TEXT.find(' ').unwrap();
+        assert!(caret[0] > caret[salam], "«سلام» reads from the right");
+        // The space between «سلام» and the mention is kept: the caret before
+        // the space stands a space's width right of the mention.
+        assert!(
+            close(caret[mention.start], mention_x + px(40.)),
+            "before the mention: its right"
+        );
+        assert!(close(caret[mention.end], mention_x), "after it: its left");
+        assert!(
+            caret[salam] - caret[mention.start] > px(2.),
+            "the space after «سلام»: {:?} {:?}",
+            caret[salam],
+            caret[mention.start]
+        );
+        // «؟» ends «خوبی» on its left, and the text ends at the row's left.
+        let question = TEXT.find('؟').unwrap();
+        assert!(caret[question] < caret[at("خوبی").start]);
+        assert!(close(caret[TEXT.len()], channel_x), "the end on the left");
+
+        // A selection up to the mention's end is one stretch, from the
+        // mention's left edge to the row's start.
+        view.input.read_with(&visual, |state, _| {
+            let row = &state.last_layout.as_ref().unwrap().lines[0].wrapped_lines[0];
+            let spans = row.x_ranges_for_range(0..mention.end).into_vec();
+            assert_eq!(spans.len(), 1, "{spans:?}");
+            assert!(
+                close(spans[0].start, mention_x - (caret[0] - row.width)),
+                "{spans:?}"
+            );
+        });
+
+        // A click on the space's half beside the mention puts the caret
+        // before the mention, on its other half before the space.
+        let space = (caret[mention.start], caret[salam]);
+        for (fraction, expected) in [(0.25, mention.start), (0.75, salam)] {
+            let x = origin + space.0 + (space.1 - space.0) * fraction;
+            visual.simulate_click(gpui::point(x, y), gpui::Modifiers::default());
+            visual.run_until_parked();
+            view.input.read_with(&visual, |state, _| {
+                assert_eq!(
+                    state.selected_range(),
+                    expected..expected,
+                    "a click at {fraction}"
+                );
+            });
+        }
+
+        view.input.update_in(&mut visual, |state, window, cx| {
+            // Right to left, Left moves on in the text, over a chip whole.
+            state.set_selected_range(mention.start..mention.start, cx);
+            state.left(&MoveLeft, window, cx);
+            assert_eq!(state.selected_range(), mention.end..mention.end);
+            // A copy of the whole line gives its text, chips included.
+            state.select_all(window, cx);
+            state.copy(&Copy, window, cx);
+            assert_eq!(
+                cx.read_from_clipboard().and_then(|item| item.text()),
+                Some(TEXT.to_string())
+            );
+            // Backspace after the mention takes it whole.
+            state.set_selected_range(mention.end..mention.end, cx);
+            state.backspace(&Backspace, window, cx);
+            assert_eq!(state.value().to_string(), "سلام  خوبی؟ 😄 و <#2>");
+            assert_eq!(state.selected_range(), mention.start..mention.start);
+        });
+        visual.update(|window, cx| window.draw(cx).clear(cx));
     }
 
     #[gpui::test]

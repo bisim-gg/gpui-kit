@@ -121,9 +121,18 @@ impl TextInputState {
             .update(cx, |state, cx| state.set_readonly(readonly, cx)))
     }
 
-    pub(crate) fn set_editor_style(&self, style: gpui_base::input::InputEditorStyle, cx: &mut App) {
-        dispatch!(self, |state| state
-            .update(cx, |state, _| state.set_editor_style(style)))
+    /// Bisim: with the placeholder's colour (`None` for the style's muted
+    /// foreground), in the same update.
+    pub(crate) fn set_editor_style(
+        &self,
+        style: gpui_base::input::InputEditorStyle,
+        placeholder_color: Option<gpui::Hsla>,
+        cx: &mut App,
+    ) {
+        dispatch!(self, |state| state.update(cx, |state, _| {
+            state.set_editor_style(style);
+            state.set_placeholder_color(placeholder_color);
+        }))
     }
 
     pub(crate) fn set_accessibility(

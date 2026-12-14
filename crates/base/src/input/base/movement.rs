@@ -301,7 +301,7 @@ impl<M: InputModeKind> InputBaseState<M> {
         // character, as `LineLayout::start_align` aligns it; one with no
         // strong character follows the layout direction.
         let row = self.text.offset_to_point(self.cursor()).row;
-        let line: String = self.text.slice_line(row).into();
+        let line = self.bidi_line(row);
         match unicode_bidi::get_base_direction(line.as_str()) {
             unicode_bidi::Direction::Rtl => true,
             unicode_bidi::Direction::Ltr => false,
@@ -353,7 +353,7 @@ impl<M: InputModeKind> InputBaseState<M> {
     /// Bisim: the direction at `offset` for [`Self::collapsed_by_arrow`].
     fn reads_rtl_at(&self, offset: usize) -> bool {
         let point = self.text.offset_to_point(offset);
-        let line: String = self.text.slice_line(point.row).into();
+        let line = self.bidi_line(point.row);
         let bidi = unicode_bidi::BidiInfo::new(&line, None);
         let Some(paragraph) = bidi.paragraphs.first() else {
             return false;
@@ -366,13 +366,32 @@ impl<M: InputModeKind> InputBaseState<M> {
         }
     }
 
+    /// Bisim: line `row` as the bidi algorithm reads it where the input
+    /// draws inline elements: each element a neutral (`masked_line`), as the
+    /// row is laid out, so a line opening with a server emoji's `<:name:id>`
+    /// before Persian words still reads from the right.
+    pub(super) fn bidi_line(&self, row: usize) -> String {
+        let line: String = self.text.slice_line(row).into();
+        if !self.tokens_visible() {
+            return line;
+        }
+        let start = self.text.line_start_offset(row);
+        let spans = self.token_spans();
+        let first = spans.partition_point(|span| span.range().end <= start);
+        let tokens: Vec<_> = spans[first..]
+            .iter()
+            .take_while(|span| span.range().start < start + line.len())
+            .map(|span| {
+                span.range().start.saturating_sub(start)..(span.range().end - start).min(line.len())
+            })
+            .collect();
+        crate::input::display_map::masked_line(&line, &tokens)
+    }
+
     /// Bisim: whether the text's first strong character reads right to left.
     fn text_reads_rtl(&self) -> bool {
         (0..self.text.lines_len())
-            .map(|row| {
-                let line: String = self.text.slice_line(row).into();
-                unicode_bidi::get_base_direction(line.as_str())
-            })
+            .map(|row| unicode_bidi::get_base_direction(self.bidi_line(row).as_str()))
             .find(|direction| *direction != unicode_bidi::Direction::Mixed)
             == Some(unicode_bidi::Direction::Rtl)
     }

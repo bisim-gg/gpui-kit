@@ -995,6 +995,16 @@ fn disabled_look(
     (style, Some(behind))
 }
 
+/// Bisim: how much of the accent a ghost button fills under the pointer.
+/// Under an app's glass (`styled::web_look`) it is Bisim's web app's
+/// `ghost` (`hover:bg-accent`), the whole accent in both modes, and a press
+/// keeps it (the web has no pressed colour of its own); GPUI Kit's own
+/// takes half in dark (shadcn/ui's `dark:hover:bg-accent/50`) and its
+/// button's active colour pressed.
+fn ghost_hover_opacity(web_look: bool, dark: bool) -> f32 {
+    if dark && !web_look { 0.5 } else { 1. }
+}
+
 /// Bisim: `color` as the web's half-faded button shows it over `behind`.
 fn web_faded(color: Hsla, behind: Hsla) -> Hsla {
     behind.blend(color.opacity(WEB_DISABLED_OPACITY))
@@ -1302,11 +1312,11 @@ impl ButtonVariant {
             Self::Custom(colors) => colors.hover.into(),
             Self::Ghost => {
                 let accent: Background = cx.theme().tokens.accent.into();
-                if cx.theme().mode.is_dark() {
-                    accent.opacity(0.5)
-                } else {
-                    accent
-                }
+                // Bisim: the web's whole accent in dark too, under an app's glass.
+                accent.opacity(ghost_hover_opacity(
+                    crate::styled::web_look(cx),
+                    cx.theme().mode.is_dark(),
+                ))
             }
             Self::Link => cx.theme().transparent.into(),
             Self::Text => cx.theme().transparent.into(),
@@ -1354,6 +1364,10 @@ impl ButtonVariant {
                 } else {
                     cx.theme().tokens.button_secondary_active.into()
                 }
+            }
+            // Bisim: under an app's glass a pressed ghost keeps its hover.
+            Self::Ghost if crate::styled::web_look(cx) => {
+                return self.hovered(outline, cx);
             }
             Self::Ghost => cx.theme().tokens.button_active.into(),
             Self::Danger => {
@@ -1547,6 +1561,35 @@ mod tests {
             assert_eq!(dimmed.background, Some(gpui::red().opacity(0.5).into()));
             assert_eq!(dimmed.border_color, Some(gpui::blue().opacity(0.5)));
             assert_eq!(dimmed.text.color, Some(label));
+        });
+    }
+
+    /// Bisim: under an app's glass a ghost button is the web's under the
+    /// pointer, the whole accent in dark as in light, and pressed it keeps
+    /// that; GPUI Kit's own is half the accent in dark and its active
+    /// colour pressed.
+    #[gpui::test]
+    fn a_ghost_button_takes_the_whole_accent_under_an_apps_glass(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        assert_eq!(ghost_hover_opacity(false, true), 0.5);
+        assert_eq!(ghost_hover_opacity(false, false), 1.);
+        assert_eq!(ghost_hover_opacity(true, true), 1.);
+        assert_eq!(ghost_hover_opacity(true, false), 1.);
+        cx.update(|cx| {
+            crate::init(cx);
+            crate::Theme::change(crate::ThemeMode::Dark, None, cx);
+            let accent: Background = cx.theme().tokens.accent.into();
+            let active: Background = cx.theme().tokens.button_active.into();
+            assert_eq!(ButtonVariant::Ghost.hovered(false, cx).bg, accent.opacity(0.5));
+            assert_eq!(ButtonVariant::Ghost.active(false, cx).bg, active);
+
+            cx.set_global(crate::SurfaceGlass {
+                glass: gpui::Glass::default(),
+                tint: gpui::transparent_black(),
+            });
+            assert_eq!(ButtonVariant::Ghost.hovered(false, cx).bg, accent);
+            assert_eq!(ButtonVariant::Ghost.active(false, cx).bg, accent);
         });
     }
 

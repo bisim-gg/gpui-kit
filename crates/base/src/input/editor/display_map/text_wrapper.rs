@@ -1455,11 +1455,18 @@ impl LineLayout {
 
     /// The edge a paragraph starts at: the right for one whose first strong
     /// character reads right to left (UAX #9, P2 and P3), else the left.
+    /// Bisim: a row holding inline elements carries its paragraph's
+    /// direction, read with each element as a neutral (`masked_line`).
     pub(crate) fn start_align(&self) -> TextAlign {
         let direction = self
             .wrapped_lines
             .iter()
-            .map(|row| unicode_bidi::get_base_direction(row.text.as_ref()))
+            .map(|row| {
+                row.direction.as_ref().map_or_else(
+                    || unicode_bidi::get_base_direction(row.text.as_ref()),
+                    super::same_direction,
+                )
+            })
             .find(|direction| *direction != unicode_bidi::Direction::Mixed);
         if direction == Some(unicode_bidi::Direction::Rtl) {
             TextAlign::Right
@@ -1592,6 +1599,32 @@ impl LineLayout {
             offset_y += last_layout.line_height;
         }
 
+        None
+    }
+
+    /// Bisim: the top left corner of the inline element that starts at the
+    /// local byte `offset`, where its row draws it, relative to this line
+    /// layout as [`Self::position_for_index`]'s; `None` where no element
+    /// starts there. A caret position will not do: an element that reads
+    /// right to left has its start on its right.
+    pub(crate) fn token_position(
+        &self,
+        offset: usize,
+        last_layout: &LastLayout,
+    ) -> Option<Point<Pixels>> {
+        let mut acc_len = 0;
+        let mut offset_y = px(0.);
+        for (i, line) in self.wrapped_lines.iter().enumerate() {
+            if offset >= acc_len && offset < acc_len + line.len {
+                let x = line.token_x(offset - acc_len)?;
+                return Some(point(
+                    x + self.row_x(i, last_layout.content_width),
+                    offset_y,
+                ));
+            }
+            acc_len += line.len;
+            offset_y += last_layout.line_height;
+        }
         None
     }
 
