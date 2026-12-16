@@ -903,6 +903,14 @@ again after that layout to update the jump button. The test
 `a_pixel_step_leaves_the_tail_and_a_page_back_to_the_end_follows_it_again`
 uses a 400 px viewport and steps of different sizes in both directions.
 
+**AC.** `crates/base/src/input/base/state.rs` and `element.rs`, 2026-12-16.
+A textarea may opt in to `caret_on_token_click(true)`. Its click keeps the
+caret already placed by the row's hit test on mouse down. This avoids a
+second guess at the midpoint on a mixed-direction row. Activation listeners
+still run. A double click still selects the whole token. Other inputs and
+the default retain single-click selection. Tested both edges of a rendered
+token in the textarea beside the default selection test.
+
 ## Not patched
 
 Left to the app, or still open:
