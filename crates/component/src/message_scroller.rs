@@ -270,6 +270,22 @@ impl MessageScrollerState {
         true
     }
 
+    /// Scroll by a distance in pixels, positive toward later messages.
+    ///
+    /// The list stops following the tail on a step up. A step down that
+    /// reaches the end can resume following only after the next layout.
+    pub fn scroll_by(&mut self, distance: Pixels, window: &Window, cx: &mut Context<Self>) {
+        if distance == px(0.) || self.item_count() == 0 {
+            return;
+        }
+
+        self.list_state.scroll_by(distance);
+        cx.notify();
+        // Bisim: as for a glide that lands at the end, update the jump
+        // button and the reader's state after layout settles the anchor.
+        Self::recheck_after_layout(cx.weak_entity(), LAYOUT_RECHECK_FRAMES, window);
+    }
+
     /// Scroll to the row at `index`, if it exists.
     pub fn scroll_to_item(&mut self, index: usize, cx: &mut Context<Self>) -> bool {
         self.scroll_to_offset(
@@ -993,6 +1009,38 @@ mod tests {
             (after_wheel.item_ix, after_wheel.offset_in_item),
             (11, px(0.))
         );
+    }
+
+    #[gpui::test]
+    fn a_pixel_step_leaves_the_tail_and_a_page_back_to_the_end_follows_it_again(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        cx.update(crate::init);
+        let state = cx.new(|cx| MessageScrollerState::new(30, cx));
+        let (_, cx) = cx.add_window_view({
+            let state = state.clone();
+            move |_, _| ScrollerHarness { state }
+        });
+        draw_window(cx);
+        let tail = scrolled(&state, cx);
+        let step = |distance, cx: &mut gpui::VisualTestContext| {
+            cx.update(|window, cx| {
+                state.update(cx, |state, cx| state.scroll_by(px(distance), window, cx))
+            });
+            draw_window(cx);
+            next_frame(cx);
+        };
+
+        step(-40., cx);
+        assert_eq!(scrolled(&state, cx), tail - 40.);
+        assert!(cx.update(|_, cx| state.read(cx).is_scrolled_up()));
+        step(-240., cx);
+        step(72., cx);
+        assert_eq!(scrolled(&state, cx), tail - 208.);
+        step(240., cx);
+        assert_eq!(scrolled(&state, cx), tail);
+        assert!(cx.update(|_, cx| state.read(cx).is_following_tail()));
+        assert!(!cx.update(|_, cx| state.read(cx).is_scrolled_up()));
     }
 
     #[gpui::test]
