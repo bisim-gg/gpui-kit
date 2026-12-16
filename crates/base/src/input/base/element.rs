@@ -28,7 +28,7 @@ use super::{
     InputBaseState, PrepaintCaretGeometry, RangeDecorationStyle, TextDecoration,
     layout::{LastLayout, WhitespaceIndicators},
     mode::LayoutMode,
-    tab_stops::{expand_tabs, expanded_width, tab_stop_width},
+    tab_stops::{expand_tabs, expanded_width_in, tab_stop_width},
 };
 
 fn diagnostic_highlight_style(
@@ -2683,8 +2683,13 @@ impl<M: InputModeKind, R: EditorLineNumberRenderer> TextElement<M, R> {
                 // (`start_align`, each row's `direction`) and for the
                 // direction its rows without an element are shaped in.
                 let masked = masked_line(&text, &ranges_only);
-                let direction = masked_direction(&masked);
-                let bidi = masked_bidi(&masked);
+                let direction = state
+                    .forced_direction()
+                    .unwrap_or_else(|| masked_direction(&masked));
+                let bidi = match state.forced_level() {
+                    Some(level) => unicode_bidi::ParagraphBidiInfo::new(&masked, Some(level)),
+                    None => masked_bidi(&masked),
+                };
                 let row_direction = paragraph_direction(same_direction(&direction));
                 let mut lines: SmallVec<[InputLine; 1]> = SmallVec::new();
                 for range in ranges {
@@ -2918,9 +2923,12 @@ impl<M: InputModeKind, R: EditorLineNumberRenderer> TextElement<M, R> {
             let text: SharedString = display_text.to_string().into();
             let aligned_runs = align_runs_to_char_boundaries(&text, runs);
             let line_runs = aligned_runs.as_deref().unwrap_or(runs);
-            let mut shaped_line = window
-                .text_system()
-                .shape_line(text, font_size, line_runs, None);
+            let direction = state.forced_direction().and_then(paragraph_direction);
+            let mut shaped_line = window.with_text_style(direction, |window| {
+                window
+                    .text_system()
+                    .shape_line(text, font_size, line_runs, None)
+            });
             expand_tabs(&mut shaped_line, tab_stop);
 
             let line_layout = LineLayout::new()
@@ -2972,15 +2980,8 @@ impl<M: InputModeKind, R: EditorLineNumberRenderer> TextElement<M, R> {
             // takes its own, and a row of a right-to-left paragraph that
             // starts with a Latin word reads left to right. Needs Bisim's
             // GPUI fork (`TextStyleRefinement::text_direction`).
-            let row_direction = match unicode_bidi::get_base_direction(line_text.as_str()) {
-                unicode_bidi::Direction::Rtl => Some(gpui::TextDirection::Rtl),
-                unicode_bidi::Direction::Ltr => Some(gpui::TextDirection::Ltr),
-                unicode_bidi::Direction::Mixed => None,
-            }
-            .map(|direction| gpui::TextStyleRefinement {
-                text_direction: Some(direction),
-                ..Default::default()
-            });
+            let row_direction =
+                paragraph_direction(unicode_bidi::get_base_direction(line_text.as_str()));
             let line_item = state
                 .display_map
                 .line(buffer_line)
@@ -3781,20 +3782,24 @@ impl<M: InputModeKind, R: EditorLineNumberRenderer> Element for TextElement<M, R
                     let longest_line: SharedString = longest_line.to_string().into();
                     let tab_stop =
                         tab_stop_width(window.text_system(), &key.font, text_size, key.tab_size);
-                    let shaped = window.text_system().shape_line(
-                        longest_line.clone(),
-                        text_size,
-                        &[TextRun {
-                            len: longest_line.len(),
-                            font: key.font.clone(),
-                            color: gpui::black(),
-                            background_color: None,
-                            underline: None,
-                            strikethrough: None,
-                        }],
-                        wrap_width,
-                    );
-                    expanded_width(&shaped, &longest_line, tab_stop).max(widest_laid_out_line)
+                    let direction = state.forced_direction().and_then(paragraph_direction);
+                    let shaped = window.with_text_style(direction, |window| {
+                        window.text_system().shape_line(
+                            longest_line.clone(),
+                            text_size,
+                            &[TextRun {
+                                len: longest_line.len(),
+                                font: key.font.clone(),
+                                color: gpui::black(),
+                                background_color: None,
+                                underline: None,
+                                strikethrough: None,
+                            }],
+                            wrap_width,
+                        )
+                    });
+                    expanded_width_in(&shaped, &longest_line, tab_stop, state.forced_direction())
+                        .max(widest_laid_out_line)
                 }
             };
             state

@@ -717,6 +717,18 @@ impl RenderOnce for Dialog {
             paddings.bottom = pb.to_pixels(base_size, rem_size);
         }
 
+        // Bisim: the last buttons in a scrolling body can paint a focus
+        // ring beyond its edge. Keep that much of the surface padding inside
+        // the body's clip. An explicit footer already sits outside it.
+        let ring_room =
+            if crate::styled::web_look(cx) && self.footer.is_none() && !self.children.is_empty() {
+                paddings
+                    .bottom
+                    .clamp(px(0.), crate::styled::FOCUS_RING_WIDTH)
+            } else {
+                px(0.)
+            };
+
         // The newest dialog still open owns Escape, the backdrop, and the
         // focus trap; a closing dialog keeps its layer only to finish leaving.
         let topmost = WindowState::read(window, cx)
@@ -812,6 +824,9 @@ impl RenderOnce for Dialog {
                                         .pb(paddings.bottom)
                                         .gap(paddings.top.max(px(8.)))
                                         .refine_style(&self.style)
+                                        .when(ring_room > px(0.), |this| {
+                                            this.pb(paddings.bottom - ring_room)
+                                        })
                                         .px_0()
                                         .occlude()
                                         .w(width)
@@ -855,6 +870,9 @@ impl RenderOnce for Dialog {
                                                             v_flex()
                                                                 .size_full()
                                                                 .overflow_y_scrollbar()
+                                                                .when(ring_room > px(0.), |this| {
+                                                                    this.pb(ring_room)
+                                                                })
                                                                 .pl(paddings.left)
                                                                 .pr(paddings.right)
                                                                 .children(self.children),
@@ -1035,6 +1053,48 @@ pub(crate) mod tests {
         let selector = ["dialog-0", "dialog-1"][layer_ix];
         cx.debug_bounds(selector)
             .unwrap_or_else(|| panic!("dialog layer {layer_ix} was not painted"))
+    }
+
+    // A dialog's last button is often the final child of the scrolling
+    // body. Probe the actual paint clip at the edge of that row.
+    #[gpui::test]
+    fn web_dialog_body_keeps_the_last_focus_ring_inside_its_clip(cx: &mut TestAppContext) {
+        let cx = window(cx, size(px(960.), px(620.)));
+        cx.update(|_, cx| {
+            cx.set_global(crate::SurfaceGlass {
+                glass: gpui::Glass::default(),
+                tint: gpui::transparent_black(),
+            })
+        });
+        let probe = Rc::new(Cell::new(None));
+        let room = px(24.);
+        open(cx, {
+            let probe = probe.clone();
+            move |dialog, _, _| {
+                let probe = probe.clone();
+                dialog.p(room).title("Create").child(
+                    gpui::canvas(
+                        |_, _, _| (),
+                        move |bounds, _, window, _| {
+                            probe.set(Some((
+                                bounds.bottom(),
+                                window.content_mask().bounds.bottom(),
+                            )));
+                        },
+                    )
+                    .h(px(96.))
+                    .w_full()
+                    .flex_none(),
+                )
+            }
+        });
+        let (button, clip) = probe.get().expect("the last row painted");
+        assert!(
+            clip >= button + crate::styled::FOCUS_RING_WIDTH,
+            "{button:?}, {clip:?}"
+        );
+        let inset = surface(cx, 0).bottom() - button;
+        assert_eq!(inset, room + px(1.), "retain the bottom padding and border");
     }
 
     /// The clamp must not touch a dialog that already fits: the default width

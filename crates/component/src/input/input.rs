@@ -681,7 +681,11 @@ impl RenderOnce for Input {
         );
         state.set_disabled(self.disabled, cx);
         state.set_readonly(self.readonly, cx);
-        state.set_text_align(text_align, cx);
+        state.set_text_layout(
+            text_align,
+            self.style.text.text_direction.unwrap_or_default(),
+            cx,
+        );
         let custom = self.context_menu_builder.clone();
         state.on_context_menu(
             Rc::new(move |_, capabilities, position, window, cx| {

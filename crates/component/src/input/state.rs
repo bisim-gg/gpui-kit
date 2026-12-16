@@ -106,9 +106,16 @@ impl TextInputState {
             .update(cx, |state, cx| state.toggle_masked(window, cx)))
     }
 
-    pub(crate) fn set_text_align(&self, align: gpui::TextAlign, cx: &mut App) {
-        dispatch!(self, |state| state
-            .update(cx, |state, cx| state.set_text_align(align, cx)))
+    pub(crate) fn set_text_layout(
+        &self,
+        align: gpui::TextAlign,
+        direction: gpui::TextDirection,
+        cx: &mut App,
+    ) {
+        dispatch!(self, |state| state.update(cx, |state, cx| {
+            state.set_text_align(align, cx);
+            state.set_text_direction(direction, cx);
+        }))
     }
 
     pub(crate) fn set_disabled(&self, disabled: bool, cx: &mut App) {

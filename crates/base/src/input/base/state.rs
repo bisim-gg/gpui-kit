@@ -517,6 +517,7 @@ pub struct InputBaseState<M: InputModeKind> {
     pub(crate) disabled: bool,
     pub(crate) readonly: bool,
     pub(crate) text_align: TextAlign,
+    text_direction: gpui::TextDirection,
     pub(super) masked: bool,
     pub(super) clean_on_escape: bool,
     pub(super) submit_on_enter: bool,
@@ -916,6 +917,37 @@ impl<M: InputModeKind> InputBaseState<M> {
         cx.notify();
     }
 
+    /// Bisim: a single-line field can keep the UI's direction when its
+    /// first letter reads the other way. Text areas retain natural direction.
+    pub fn set_text_direction(&mut self, direction: gpui::TextDirection, cx: &mut Context<Self>) {
+        if self.is_single_line() && self.text_direction != direction {
+            self.text_direction = direction;
+            self.longest_line_width.set(None);
+            cx.notify();
+        }
+    }
+
+    pub(super) fn forced_direction(&self) -> Option<unicode_bidi::Direction> {
+        if self.masked {
+            return None;
+        }
+        match self.text_direction {
+            gpui::TextDirection::Auto => None,
+            gpui::TextDirection::Ltr => Some(unicode_bidi::Direction::Ltr),
+            gpui::TextDirection::Rtl => Some(unicode_bidi::Direction::Rtl),
+        }
+    }
+
+    pub(super) fn forced_level(&self) -> Option<unicode_bidi::Level> {
+        self.forced_direction().map(|d| {
+            if d == unicode_bidi::Direction::Rtl {
+                unicode_bidi::Level::rtl()
+            } else {
+                unicode_bidi::Level::ltr()
+            }
+        })
+    }
+
     /// Flip the password mask.
     ///
     /// Setting the mask is a single-line method, but flipping it stays here:
@@ -1033,6 +1065,7 @@ impl<M: InputModeKind> InputBaseState<M> {
             disabled: false,
             readonly: false,
             text_align: TextAlign::Left,
+            text_direction: gpui::TextDirection::Auto,
             masked: false,
             clean_on_escape: false,
             submit_on_enter: false,
@@ -13509,6 +13542,85 @@ mod tests {
         });
         cx.update(|window, cx| input.update(cx, |s, cx| s.right(&MoveRight, window, cx)));
         assert_eq!(selection(&mut cx).2, 5);
+    }
+
+    #[gpui::test]
+    fn single_line_direction_keeps_token_hit_testing_and_selection_on_the_drawn_side(
+        cx: &mut TestAppContext,
+    ) {
+        use crate::input::{InlineToken, InlineTokenPresentation, InputContent};
+        let text = "@a hello سلام";
+        let view = InputView::build(cx, move |state| state.default_value(text));
+        let mut visual = VisualTestContext::from_window(view.window_handle.into(), cx);
+        let input = view.input;
+        input.update(&mut visual, |state, cx| {
+            state
+                .set_tokens(
+                    InputContent::new(text)
+                        .with_token(0..2, InlineToken::new("a", "@a"))
+                        .unwrap(),
+                    cx,
+                )
+                .unwrap();
+            state.set_token_presentation(
+                InlineTokenPresentation::default().token(|_, _, _| div().w(px(32.)).h(px(16.))),
+            );
+        });
+        for (direction, rtl) in [
+            (gpui::TextDirection::Rtl, true),
+            (gpui::TextDirection::Auto, false),
+        ] {
+            input.update(&mut visual, |state, cx| {
+                state.set_text_direction(direction, cx)
+            });
+            visual.update(|window, cx| window.draw(cx).clear(cx));
+            input.read_with(&visual, |state, _| {
+                let row = &state.last_layout.as_ref().unwrap().lines[0].wrapped_lines[0];
+                let x = row.token_x(0).unwrap();
+                assert_eq!(x, if rtl { row.width - px(32.) } else { px(0.) });
+                assert_eq!(row.closest_index_for_x(x + px(1.)), if rtl { 2 } else { 0 });
+                assert_eq!(
+                    row.closest_index_for_x(x + px(31.)),
+                    if rtl { 0 } else { 2 }
+                );
+                let selection = row.x_ranges_for_range(0..2);
+                assert_eq!(selection.len(), 1);
+                assert_eq!(selection[0], x..x + px(32.));
+            });
+        }
+    }
+
+    #[gpui::test]
+    fn single_line_direction_controls_arrows_selection_and_resets(cx: &mut TestAppContext) {
+        use gpui::TextDirection::{Auto, Ltr, Rtl};
+        let view = InputView::build(cx, |state| state);
+        let mut cx = VisualTestContext::from_window(view.window_handle.into(), cx);
+        let input = view.input;
+        for (value, direction, rtl) in [
+            ("hello سلام", Rtl, true),
+            ("hello سلام", Auto, false),
+            ("سلام hello", Ltr, false),
+            ("سلام hello", Auto, true),
+            ("123", Rtl, true),
+        ] {
+            cx.update(|window, cx| {
+                input.update(cx, |state, cx| {
+                    state.set_value(value, window, cx);
+                    state.set_text_direction(direction, cx);
+                    state.set_selected_range(0..value.len(), cx);
+                    assert_eq!(state.arrows_mirrored(cx), rtl);
+                    let selection = state.active_selection();
+                    assert_eq!(
+                        state.collapsed_by_arrow(selection, true),
+                        if rtl { value.len() } else { 0 }
+                    );
+                    assert_eq!(
+                        state.collapsed_by_arrow(selection, false),
+                        if rtl { 0 } else { value.len() }
+                    );
+                });
+            });
+        }
     }
 
     /// Bisim: a masked field draws its bullets left to right, so Left and

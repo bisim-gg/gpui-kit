@@ -415,7 +415,7 @@ impl<E: ParentElement + Styled + IntoElement + 'static> Element for ContextMenu<
         &mut self,
         _: Option<&gpui::GlobalElementId>,
         _: Option<&InspectorElementId>,
-        _: gpui::Bounds<gpui::Pixels>,
+        bounds: gpui::Bounds<gpui::Pixels>,
         request_layout: &mut Self::RequestLayoutState,
         hitbox: &mut Self::PrepaintState,
         window: &mut Window,
@@ -445,6 +445,38 @@ impl<E: ParentElement + Styled + IntoElement + 'static> Element for ContextMenu<
             }
         });
 
+        // Bisim: register on the trigger's dispatch node. Only the focused
+        // branch gets this event, with a nested row before its list.
+        if crate::styled::web_look(cx) && builder.is_some() {
+            let shared_state = shared_state.clone();
+            let builder = builder.clone();
+            window.on_key_event(move |event: &gpui::KeyDownEvent, phase, window, cx| {
+                if !phase.bubble() || event.is_held || !menu_key(&event.keystroke) {
+                    return;
+                }
+                let state = shared_state.borrow();
+                if state.open
+                    || !state
+                        .trigger_focus_handle
+                        .as_ref()
+                        .is_some_and(|trigger| trigger.contains_focused(window, cx))
+                {
+                    return;
+                }
+                drop(state);
+                let caret =
+                    WindowState::try_update(window, cx, |state, _, _| state.focused_input.clone())
+                        .flatten()
+                        .filter(|input| input.focus_handle(cx).is_focused(window))
+                        .and_then(|input| menu_caret(&input, cx));
+                let rtl = gpui_base::LayoutDirection::global(cx).is_rtl();
+                if let Some(position) = menu_position(bounds, caret, rtl) {
+                    cx.stop_propagation();
+                    open_menu(&shared_state, &builder, position, window, cx);
+                }
+            });
+        }
+
         // Register before child paint so bubbling reaches the innermost
         // trigger first, after its input has had a chance to take focus.
         let hitbox = hitbox.clone();
@@ -459,6 +491,47 @@ impl<E: ParentElement + Styled + IntoElement + 'static> Element for ContextMenu<
             element.paint(window, cx);
         }
     }
+}
+
+fn menu_key(key: &gpui::Keystroke) -> bool {
+    (key.key == "menu" && !key.modifiers.modified())
+        || (key.key == "f10" && key.modifiers == gpui::Modifiers::shift())
+}
+
+fn menu_caret(input: &AnyInputState, cx: &App) -> Option<Point<Pixels>> {
+    let caret = match input {
+        AnyInputState::Input(state) => state.read(cx).prepaint_caret_geometry(),
+        AnyInputState::Textarea(state) => state.read(cx).prepaint_caret_geometry(),
+        AnyInputState::Editor(state) => state.read(cx).prepaint_caret_geometry(),
+        AnyInputState::Otp(_) => None,
+    }?;
+    let bounds = caret.cursor_bounds();
+    Some(gpui::point(
+        bounds.left(),
+        bounds.bottom() + caret.scroll_offset().y,
+    ))
+}
+
+// The bottom and right edges are exclusive. Stay inside the trigger so
+// rows sharing a call site only paint the menu at its owner.
+fn menu_position(
+    bounds: Bounds<Pixels>,
+    caret: Option<Point<Pixels>>,
+    rtl: bool,
+) -> Option<Point<Pixels>> {
+    if bounds.size.width <= px(0.) || bounds.size.height <= px(0.) {
+        return None;
+    }
+    let right = (bounds.right() - px(1.)).max(bounds.left());
+    let bottom = (bounds.bottom() - px(1.)).max(bounds.top());
+    let start = if rtl { right } else { bounds.left() };
+    Some(match caret {
+        Some(point) => gpui::point(
+            point.x.clamp(bounds.left(), right),
+            point.y.clamp(bounds.top(), bottom),
+        ),
+        None => gpui::point(start, bottom),
+    })
 }
 
 type MenuBuilder = dyn Fn(PopupMenu, &mut Window, &mut Context<PopupMenu>) -> PopupMenu;
@@ -686,6 +759,95 @@ mod tests {
         cx.update(|window, cx| {
             assert_eq!(window.focused(cx).as_ref(), Some(&content_focus));
         });
+    }
+
+    #[test]
+    fn keyboard_menu_position_follows_start_or_the_visible_caret() {
+        let bounds = Bounds::new(point(px(10.), px(20.)), gpui::size(px(80.), px(40.)));
+        let caret = point(px(38.), px(45.));
+        assert_eq!(
+            menu_position(bounds, None, false),
+            Some(point(px(10.), px(59.)))
+        );
+        assert_eq!(
+            menu_position(bounds, None, true),
+            Some(point(px(89.), px(59.)))
+        );
+        for rtl in [true, false] {
+            assert_eq!(menu_position(bounds, Some(caret), rtl), Some(caret));
+            let offscreen = point(px(130.), px(80.));
+            assert!(bounds.contains(&menu_position(bounds, Some(offscreen), rtl).unwrap()));
+        }
+    }
+
+    struct KeyboardRoot {
+        focus: FocusHandle,
+        opened: Rc<Cell<usize>>,
+    }
+
+    impl Render for KeyboardRoot {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            let opened = self.opened.clone();
+            let outer = self.opened.clone();
+            div()
+                .id("outer")
+                .size_full()
+                .child(
+                    div()
+                        .id("row")
+                        .size_full()
+                        .track_focus(&self.focus)
+                        .context_menu(move |menu, _, _| {
+                            opened.set(opened.get() + 1);
+                            menu.menu("Copy", Box::new(CopyText))
+                        }),
+                )
+                .context_menu(move |menu, _, _| {
+                    outer.set(outer.get() + 10);
+                    menu.menu("Close", Box::new(RemoveTab))
+                })
+        }
+    }
+
+    #[gpui::test]
+    fn keyboard_menu_opens_only_the_innermost_trigger_and_restores_focus(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            cx.set_global(crate::SurfaceGlass {
+                glass: gpui::Glass::default(),
+                tint: gpui::transparent_black(),
+            });
+            cx.set_global(Theme::default());
+            super::super::popup_menu::init(cx);
+        });
+        let opened = Rc::new(Cell::new(0));
+        let (root, cx) = cx.add_window_view({
+            let opened = opened.clone();
+            move |window, cx| {
+                let focus = cx.focus_handle();
+                focus.focus(window, cx);
+                KeyboardRoot { focus, opened }
+            }
+        });
+        let focus = root.read_with(cx, |root, _| root.focus.clone());
+        cx.run_until_parked();
+        cx.simulate_keystrokes("f10 ctrl-shift-f10");
+        cx.run_until_parked();
+        assert_eq!(opened.get(), 0);
+        for (count, key) in [(1, "menu"), (2, "shift-f10")] {
+            cx.simulate_keystrokes(key);
+            cx.run_until_parked();
+            cx.update(|window, cx| {
+                _ = window.draw(cx);
+                assert_eq!(opened.get(), count);
+                assert!(!focus.is_focused(window));
+            });
+            cx.simulate_keystrokes("escape");
+            cx.run_until_parked();
+            cx.update(|window, cx| {
+                _ = window.draw(cx);
+                assert_eq!(window.focused(cx), Some(focus.clone()));
+            });
+        }
     }
 
     const CONTEXT: &str = "context_menu_test";

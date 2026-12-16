@@ -303,6 +303,9 @@ impl<M: InputModeKind> InputBaseState<M> {
         if self.masked {
             return crate::LayoutDirection::global(cx).is_rtl();
         }
+        if let Some(direction) = self.forced_direction() {
+            return direction == unicode_bidi::Direction::Rtl;
+        }
         // Bisim: the paragraph the caret is in decides, by its first strong
         // character, as `LineLayout::start_align` aligns it; one with no
         // strong character follows the layout direction. A token's text
@@ -365,7 +368,7 @@ impl<M: InputModeKind> InputBaseState<M> {
         }
         let point = self.text.offset_to_point(offset);
         let line = self.line_for_direction(point.row);
-        let bidi = unicode_bidi::BidiInfo::new(&line, None);
+        let bidi = unicode_bidi::BidiInfo::new(&line, self.forced_level());
         let Some(paragraph) = bidi.paragraphs.first() else {
             return false;
         };
@@ -382,6 +385,9 @@ impl<M: InputModeKind> InputBaseState<M> {
     fn text_reads_rtl(&self) -> bool {
         if self.masked {
             return false;
+        }
+        if let Some(direction) = self.forced_direction() {
+            return direction == unicode_bidi::Direction::Rtl;
         }
         (0..self.text.lines_len())
             .map(|row| {

@@ -911,6 +911,28 @@ still run. A double click still selects the whole token. Other inputs and
 the default retain single-click selection. Tested both edges of a rendered
 token in the textarea beside the default selection test.
 
+**AD.** Single-line text direction, 2026-12-16. In `crates/component/src/input/`,
+`Input` forwards an explicit `text_direction` with the alignment. The engine in
+`crates/base/src/input/base/` uses it for plain text and neutral inline tokens,
+selection, arrows and tab measurement. Resetting to `Auto` restores natural
+direction. Code editors, text areas and masked movement keep their own rules.
+Expanding tabs uses the fork's `ShapedLine::reposition_glyphs` so the new
+layout retains its base and hit testing follows the new glyph positions.
+
+**AE.** Keyboard context menus, 2026-12-16. With `SurfaceGlass`, the focused
+`ContextMenu` trigger (`crates/component/src/menu/context_menu.rs`) accepts
+Menu or Shift+F10. A nested row handles the key before its list. The menu
+opens beside the caret in an input or at the bottom start of the trigger
+elsewhere. The pointer and keyboard paths share the dismissal and focus
+restoration behavior.
+
+**AF.** Focus rings inside dialogs, 2026-12-16. In
+`crates/component/src/dialog/dialog.rs`, the last row of a scrolling body
+was clipped exactly at its bottom. With `SurfaceGlass` and no separate
+footer, up to one focus ring's width of the existing bottom padding is
+now inside the scrolling body's clip. A paint-mask test checks both the
+clip and the overall bottom inset. Separate footers sit outside this clip.
+
 ## Not patched
 
 Left to the app, or still open:
