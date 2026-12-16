@@ -894,6 +894,15 @@ of both branches is there by name. `gpui-component`'s lib tests pass
 (882), and `cargo clippy -p gpui-base --features gpui-fast,test-support
 --lib --tests` reports only W's two upstream `redundant_clone` errors.
 
+**AB.** `crates/component/src/message_scroller.rs`, 2026-12-16.
+`MessageScrollerState::scroll_by` forwards a signed pixel step to
+`ListState::scroll_by` so a reader can scroll a transcript with the
+keyboard. A step up pauses following. At the end the list resumes
+following during layout. As for the smooth wheel, the scroller checks
+again after that layout to update the jump button. The test
+`a_pixel_step_leaves_the_tail_and_a_page_back_to_the_end_follows_it_again`
+uses a 400 px viewport and steps of different sizes in both directions.
+
 ## Not patched
 
 Left to the app, or still open:
