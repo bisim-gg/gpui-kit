@@ -6,8 +6,6 @@
 //! to the next tab stop, by moving every glyph after a tab to the right. The
 //! caret, hit testing and selection all read glyph positions, so they follow.
 
-use std::sync::Arc;
-
 use gpui::{Font, LineLayout, Pixels, ShapedGlyph, ShapedLine, ShapedRun, WindowTextSystem, px};
 
 /// The distance between two tab stops: `tab_size` spaces of `font`.
@@ -35,7 +33,7 @@ pub(crate) fn expand_tabs(line: &mut ShapedLine, stop: Pixels) {
         expanded_layout(line, &line.text, stop)
     };
     if let Some(layout) = expanded {
-        **line = Arc::new(layout);
+        line.reposition_glyphs(layout);
     }
 }
 
@@ -155,6 +153,15 @@ fn expanded_visual_layout(
 
 /// The width of `layout` (shaped from `text`) once its tabs are expanded.
 pub(crate) fn expanded_width(layout: &LineLayout, text: &str, stop: Pixels) -> Pixels {
+    expanded_width_in(layout, text, stop, None)
+}
+
+pub(crate) fn expanded_width_in(
+    layout: &LineLayout,
+    text: &str,
+    stop: Pixels,
+    forced: Option<unicode_bidi::Direction>,
+) -> Pixels {
     if stop <= px(0.) {
         return layout.width;
     }
@@ -162,7 +169,8 @@ pub(crate) fn expanded_width(layout: &LineLayout, text: &str, stop: Pixels) -> P
     // a piece of a paragraph it measures takes the direction of its own
     // first strong character.
     if text.contains('\t') && !in_text_order(layout) {
-        let rtl = unicode_bidi::get_base_direction(text) == unicode_bidi::Direction::Rtl;
+        let rtl = forced.unwrap_or_else(|| unicode_bidi::get_base_direction(text))
+            == unicode_bidi::Direction::Rtl;
         return expanded_visual_layout(layout, text, stop, rtl).map_or(layout.width, |l| l.width);
     }
 
@@ -387,6 +395,18 @@ mod tests {
         let expanded = expanded_layout(&layout(text, 10., 28.), text, px(40.)).unwrap();
         assert_eq!(xs(&expanded), vec![0., 40.]);
         assert_eq!(expanded.width, px(50.));
+    }
+
+    #[test]
+    fn single_line_direction_controls_tab_measurement_in_visual_order() {
+        let text = "a\tbc";
+        let mut shaped = layout(text, 10., 10.);
+        let glyphs = &mut shaped.runs[0].glyphs;
+        glyphs[2].index = 3;
+        glyphs[3].index = 2;
+        let forced = expanded_width_in(&shaped, text, px(40.), Some(unicode_bidi::Direction::Rtl));
+        assert_eq!(forced, px(50.));
+        assert_eq!(expanded_width(&shaped, text, px(40.)), px(60.));
     }
 
     #[test]
