@@ -463,6 +463,8 @@ pub struct InputBaseState<M: InputModeKind> {
     /// disabled.
     pub(super) hovered_token: Option<super::token_presentation::HoverSnapshot>,
     pub(super) pending_token_hover_exits: Vec<super::token_presentation::HoverSnapshot>,
+    /// Let the caret placed on mouse down stand on a simple token click.
+    pub(super) caret_on_token_click: bool,
     /// The start offset of a pressed token, with the document revision and
     /// pointer position at the press.
     pub(super) pressed_token: Option<(usize, u64, Point<Pixels>)>,
@@ -1019,6 +1021,7 @@ impl<M: InputModeKind> InputBaseState<M> {
             hovered_token: None,
             pending_token_hover_exits: Vec::new(),
             token_layout_cache: None,
+            caret_on_token_click: false,
             pressed_token: None,
             selections: Selections::default(),
             selected_word_range: None,
@@ -6230,6 +6233,50 @@ mod tests {
         view.input.read_with(&visual, |state, _| {
             assert_eq!(state.value().as_ref(), "activated")
         });
+    }
+
+    #[gpui::test]
+    fn textarea_can_leave_a_single_click_at_the_nearer_token_edge(cx: &mut TestAppContext) {
+        use crate::input::{InlineToken, InlineTokenPresentation};
+        cx.update(crate::init);
+        let view = InputView::build_textarea(cx, |state| {
+            state
+                .default_value("before @alice after")
+                .caret_on_token_click(true)
+                .wrapping_indent(WrappingIndent::None)
+        });
+        view.window_handle
+            .update(cx, |_, window, cx| {
+                view.input.update(cx, |state, cx| {
+                    state
+                        .replace_range_with_token(
+                            7..13,
+                            InlineToken::new("a", "@alice"),
+                            window,
+                            cx,
+                        )
+                        .unwrap();
+                    state.set_token_presentation(
+                        InlineTokenPresentation::default()
+                            .token(|_, _, _| div().w(px(100.)).h(px(20.))),
+                    );
+                    state.set_selected_range(0..0, cx);
+                });
+            })
+            .unwrap();
+        let mut visual = VisualTestContext::from_window(view.window_handle.into(), cx);
+        visual.update(|window, cx| window.draw(cx).clear(cx));
+        for (dx, want) in [(10., 7), (90., 13)] {
+            let bounds = view
+                .input
+                .read_with(&visual, |state, _| state.range_to_bounds(&(7..13)).unwrap());
+            let click = bounds.origin + point(px(dx), px(5.));
+            visual.simulate_click(click, gpui::Modifiers::default());
+            visual.run_until_parked();
+            view.input.read_with(&visual, |state, _| {
+                assert_eq!(state.selected_range(), want..want, "clicked at {dx}");
+            });
+        }
     }
 
     #[gpui::test]
@@ -14358,6 +14405,14 @@ impl InputBaseState<crate::input::TextareaMode> {
     /// default plain-text layout needs no adjustment here.
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         Self::new_in_mode(window, cx)
+    }
+
+    /// Keep the caret at the nearer token edge on a single click. Double
+    /// clicks still select the token and a drag can still cross it. Off by
+    /// default so a normal token click selects the entire token.
+    pub fn caret_on_token_click(mut self, enabled: bool) -> Self {
+        self.caret_on_token_click = enabled;
+        self
     }
 
     pub fn set_auto_grow(&mut self, min_rows: usize, max_rows: usize, cx: &mut Context<Self>) {

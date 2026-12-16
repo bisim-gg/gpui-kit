@@ -2395,9 +2395,11 @@ impl<M: InputModeKind, R: EditorLineNumberRenderer> TextElement<M, R> {
                         .iter()
                         .find(|s| s.range().start == start)?
                         .clone();
-                    // A click selects the whole token; opening it is the
-                    // listener's decision.
-                    state.set_selected_range(span.range(), cx);
+                    // The ordinary mouse-down path has already placed
+                    // the caret using the shaped row, including RTL runs.
+                    if !state.caret_on_token_click {
+                        state.set_selected_range(span.range(), cx);
+                    }
                     let bounds = state.range_to_bounds(&span.range())?;
                     state.token_activation(start, bounds, event.clone())
                 });
