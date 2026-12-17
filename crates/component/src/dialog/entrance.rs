@@ -22,6 +22,8 @@ pub enum DialogEntrance {
     /// Travel comes from the theme's short motion distance and is limited by
     /// the space above the resolved surface inside the window.
     FadeSlide,
+    /// Bisim: fade and zoom from the center on GPUI Fast, fade on other hosts.
+    SoftZoom,
     /// Show the surface and backdrop immediately without entrance animation.
     None,
 }

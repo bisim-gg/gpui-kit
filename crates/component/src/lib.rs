@@ -67,6 +67,7 @@ pub mod notification;
 pub mod pagination;
 pub mod plot;
 pub mod popover;
+mod popup_zoom;
 pub mod progress;
 pub mod questionnaire;
 pub mod radio;

@@ -933,6 +933,16 @@ footer, up to one focus ring's width of the existing bottom padding is
 now inside the scrolling body's clip. A paint-mask test checks both the
 clip and the overall bottom inset. Separate footers sit outside this clip.
 
+**AG.** Centered popup motion, 2026-12-17. With the Bisim surface theme
+and the GPUI Fast feature, dialogs, alerts, menus, popovers and tooltips
+fade in and scale from 97.8% to full size over 165 ms. A dialog can reverse
+into a 95 ms exit. Menus and tooltips still unmount on dismissal. Reduced
+motion skips the transition. For a custom panel use
+`popover::soft_zoom(id, panel)` inside its positioner. Keep the backdrop
+outside it. The fork's `Window::with_center_scale` paints around the final
+center while preserving layout and hit targets. See `popup_zoom.rs` and
+the dialog, menu and tooltip tests.
+
 ## Not patched
 
 Left to the app, or still open:

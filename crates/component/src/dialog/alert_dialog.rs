@@ -279,7 +279,7 @@ impl AlertDialog {
         self
     }
 
-    /// Sets how the alert dialog enters, defaulting to [`DialogEntrance::SlideDown`].
+    /// Sets how the alert dialog enters. It uses the same default as [`Dialog`].
     ///
     /// Shares the surface, backdrop, and reduced-motion policy of [`Dialog::entrance`].
     pub fn entrance(mut self, entrance: DialogEntrance) -> Self {
