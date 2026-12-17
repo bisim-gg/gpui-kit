@@ -382,7 +382,16 @@ impl Dialog {
             header: None,
             footer: None,
             content_builder: None,
-            props: DialogProps::default(),
+            // Bisim: an app opts in by installing SurfaceGlass. Explicit
+            // .entrance() choices still take precedence on each dialog.
+            props: DialogProps {
+                entrance: if crate::popup_zoom::enabled(cx) {
+                    DialogEntrance::SoftZoom
+                } else {
+                    DialogEntrance::default()
+                },
+                ..Default::default()
+            },
             children: Vec::new(),
             layer_ix: 0,
             stack_depth: 0,
@@ -553,7 +562,8 @@ impl Dialog {
         self
     }
 
-    /// Sets how the dialog enters, defaulting to [`DialogEntrance::SlideDown`].
+    /// Sets how the dialog enters. The default is [`DialogEntrance::SlideDown`]
+    /// or [`DialogEntrance::SoftZoom`] on Bisim's glass surfaces.
     ///
     /// This controls the surface and backdrop together, and closing animates
     /// both back out. Reduced motion skips both and shows the final state
@@ -575,12 +585,19 @@ impl Dialog {
         match self.props.entrance {
             DialogEntrance::None => Duration::ZERO,
             DialogEntrance::SlideDown => *ANIMATION_DURATION,
+            DialogEntrance::SoftZoom if !cx.theme().motion_tokens().duration_normal.is_zero() => {
+                crate::popup_zoom::EXIT
+            }
             _ => cx.theme().motion_tokens().duration_normal,
         }
     }
 
-    pub(crate) fn motion_transition(&self, cx: &App) -> Transition {
-        let transition = Transition::new(self.exit_duration(cx));
+    pub(crate) fn motion_transition(&self, closing: bool, cx: &App) -> Transition {
+        let duration = self.exit_duration(cx);
+        if self.props.entrance == DialogEntrance::SoftZoom && !duration.is_zero() {
+            return crate::popup_zoom::transition(closing);
+        }
+        let transition = Transition::new(duration);
         // Use the same curve in both directions: changing the curve at the
         // reversal would resample the entrance at a different position.
         if self.props.entrance == DialogEntrance::SlideDown {
@@ -947,6 +964,11 @@ impl RenderOnce for Dialog {
                                                 );
                                                 surface.progress = visibility;
                                                 surface.into_any_element()
+                                            } else if entrance == DialogEntrance::SoftZoom {
+                                                crate::popup_zoom::dialog(
+                                                    surface.into_any_element(),
+                                                    visibility,
+                                                )
                                             } else {
                                                 surface.into_any_element()
                                             }
@@ -1190,11 +1212,61 @@ pub(crate) mod tests {
                 DialogEntrance::SlideDown,
                 DialogEntrance::Fade,
                 DialogEntrance::FadeSlide,
+                DialogEntrance::SoftZoom,
                 DialogEntrance::None,
             ] {
                 assert_eq!(Dialog::new(cx).entrance(entrance).props.entrance, entrance);
             }
         });
+    }
+
+    /// Bisim: the nested surface and its interaction bounds stay centered.
+    /// The shorter exit still unmounts through the usual dialog lifecycle.
+    #[cfg(feature = "gpui-fast")]
+    #[gpui::test]
+    fn glass_dialog_zooms_in_place_then_closes_early(cx: &mut TestAppContext) {
+        let cx = window(cx, size(px(1000.), px(800.)));
+        cx.update(|_, cx| {
+            cx.set_reduce_motion(false);
+            cx.set_global(crate::SurfaceGlass {
+                glass: gpui::Glass::default(),
+                tint: gpui::rgb(0x123456).into(),
+            });
+            assert_eq!(Dialog::new(cx).props.entrance, DialogEntrance::SoftZoom);
+            assert_eq!(
+                Dialog::new(cx)
+                    .entrance(DialogEntrance::None)
+                    .props
+                    .entrance,
+                DialogEntrance::None
+            );
+        });
+        open(cx, |dialog, _, _| {
+            dialog.centered().title("Invite").child("People")
+        });
+        let resting = surface(cx, 0);
+        cx.background_executor
+            .advance_clock(Duration::from_millis(40));
+        frame(cx);
+        assert_eq!(surface(cx, 0), resting);
+        let alpha = surface_alpha(cx, DialogEntrance::SoftZoom);
+        assert!(alpha > 0. && alpha < 1.);
+        cx.background_executor
+            .advance_clock(crate::popup_zoom::ENTER);
+        frame(cx);
+        assert_eq!(surface(cx, 0), resting);
+        assert_eq!(surface_alpha(cx, DialogEntrance::SoftZoom), 1.);
+        cx.update(|window, cx| window.close_dialog(cx));
+        frame(cx);
+        assert!(!cx.update(|window, cx| window.has_active_dialog(cx)));
+        cx.background_executor
+            .advance_clock(crate::popup_zoom::EXIT / 2);
+        frame(cx);
+        assert_eq!(surface(cx, 0), resting);
+        cx.background_executor
+            .advance_clock(crate::popup_zoom::EXIT);
+        frame(cx);
+        assert!(cx.debug_bounds("dialog-0").is_none());
     }
 
     #[gpui::test]
@@ -1203,6 +1275,7 @@ pub(crate) mod tests {
             DialogEntrance::SlideDown,
             DialogEntrance::Fade,
             DialogEntrance::FadeSlide,
+            DialogEntrance::SoftZoom,
             DialogEntrance::None,
         ] {
             let cx = window(cx, size(px(1000.), px(800.)));
@@ -1290,7 +1363,11 @@ pub(crate) mod tests {
 
     #[gpui::test]
     fn zero_theme_duration_closes_fade_entrances_immediately(cx: &mut TestAppContext) {
-        for entrance in [DialogEntrance::Fade, DialogEntrance::FadeSlide] {
+        for entrance in [
+            DialogEntrance::Fade,
+            DialogEntrance::FadeSlide,
+            DialogEntrance::SoftZoom,
+        ] {
             let cx = window(cx, size(px(1000.), px(800.)));
             cx.update(|_, cx| {
                 cx.set_reduce_motion(false);
@@ -1449,7 +1526,11 @@ pub(crate) mod tests {
 
     #[gpui::test]
     fn zero_theme_duration_displays_fade_entrances_immediately(cx: &mut TestAppContext) {
-        for entrance in [DialogEntrance::Fade, DialogEntrance::FadeSlide] {
+        for entrance in [
+            DialogEntrance::Fade,
+            DialogEntrance::FadeSlide,
+            DialogEntrance::SoftZoom,
+        ] {
             let cx = window(cx, size(px(1000.), px(800.)));
             cx.update(|_, cx| {
                 cx.set_reduce_motion(false);
@@ -1472,6 +1553,7 @@ pub(crate) mod tests {
             DialogEntrance::SlideDown,
             DialogEntrance::Fade,
             DialogEntrance::FadeSlide,
+            DialogEntrance::SoftZoom,
             DialogEntrance::None,
         ] {
             let cx = window(cx, size(px(1000.), px(800.)));
@@ -1509,7 +1591,7 @@ pub(crate) mod tests {
         cx.update(|window, cx| window.close_dialog(cx));
         frame(cx);
         assert_eq!(
-            surface_alpha(cx),
+            surface_alpha(cx, DialogEntrance::Fade),
             1.0,
             "the exit should start fully visible"
         );
@@ -1517,7 +1599,7 @@ pub(crate) mod tests {
         cx.background_executor
             .advance_clock(Duration::from_millis(90));
         frame(cx);
-        let alpha = surface_alpha(cx);
+        let alpha = surface_alpha(cx, DialogEntrance::Fade);
         assert!(
             alpha > 0.0 && alpha < 1.0,
             "the closing surface should fade, but its background is {alpha}"
@@ -1530,6 +1612,7 @@ pub(crate) mod tests {
             DialogEntrance::SlideDown,
             DialogEntrance::Fade,
             DialogEntrance::FadeSlide,
+            DialogEntrance::SoftZoom,
         ] {
             let cx = window(cx, size(px(1000.), px(800.)));
             cx.update(|_, cx| cx.set_reduce_motion(false));
@@ -1544,16 +1627,16 @@ pub(crate) mod tests {
                 .advance_clock(Duration::from_millis(40));
             frame(cx);
             let before = surface(cx, 0);
-            let alpha = surface_alpha(cx);
+            let alpha = surface_alpha(cx, entrance);
             assert!(alpha > 0. && alpha < 1.);
             cx.update(|window, cx| window.close_dialog(cx));
             frame(cx);
             assert_eq!(surface(cx, 0), before, "{entrance:?} jumped on close");
-            assert!((surface_alpha(cx) - alpha).abs() < 0.001);
+            assert!((surface_alpha(cx, entrance) - alpha).abs() < 0.001);
             cx.background_executor
                 .advance_clock(Duration::from_millis(20));
             frame(cx);
-            assert!(surface_alpha(cx) < alpha);
+            assert!(surface_alpha(cx, entrance) < alpha);
             assert!(surface(cx, 0).top() <= before.top());
         }
     }
@@ -1625,8 +1708,10 @@ pub(crate) mod tests {
         }
     }
 
-    /// The most opaque background painted at the surface's current bounds.
-    fn surface_alpha(cx: &mut VisualTestContext) -> f32 {
+    /// Find the background at the expected painted bounds. SoftZoom keeps
+    /// its layout bounds fixed, while the opaque test surface scales with
+    /// its fade. Check both dimensions and both offsets at the same time.
+    fn surface_alpha(cx: &mut VisualTestContext, entrance: DialogEntrance) -> f32 {
         let bounds = cx.debug_bounds("dialog-0").unwrap();
         let scale = cx.update(|window, _| window.scale_factor());
         let left = f32::from(bounds.origin.x) * scale;
@@ -1637,13 +1722,22 @@ pub(crate) mod tests {
             window
                 .painted_quads()
                 .into_iter()
-                .filter(|quad| {
-                    (quad.bounds.origin.x.0 - left).abs() < 1.0
-                        && (quad.bounds.origin.y.0 - top).abs() < 1.0
-                        && (quad.bounds.size.width.0 - width).abs() < 1.0
-                        && (quad.bounds.size.height.0 - height).abs() < 1.0
+                .filter_map(|quad| {
+                    let alpha = quad.background.as_solid()?.a;
+                    let factor =
+                        if cfg!(feature = "gpui-fast") && entrance == DialogEntrance::SoftZoom {
+                            0.978 + 0.022 * alpha
+                        } else {
+                            1.
+                        };
+                    let x = left + width * (1. - factor) / 2.;
+                    let y = top + height * (1. - factor) / 2.;
+                    ((quad.bounds.origin.x.0 - x).abs() < 1.0
+                        && (quad.bounds.origin.y.0 - y).abs() < 1.0
+                        && (quad.bounds.size.width.0 - width * factor).abs() < 1.0
+                        && (quad.bounds.size.height.0 - height * factor).abs() < 1.0)
+                        .then_some(alpha)
                 })
-                .filter_map(|quad| quad.background.as_solid().map(|color| color.a))
                 .fold(0.0_f32, f32::max)
         })
     }

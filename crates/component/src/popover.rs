@@ -17,6 +17,8 @@ use gpui_base::Placement;
 use gpui_base::Popover as BasePopover;
 pub use gpui_base::PopoverState;
 
+pub use crate::popup_zoom::soft_zoom;
+
 pub(crate) fn init(_: &mut App) {}
 
 /// How long a dropdown takes to settle into place after it opens.
@@ -63,12 +65,10 @@ fn dropdown_positioner(bounds: Bounds<Pixels>) -> gpui_base::Positioner {
 /// panel is opaque enough to cover it, and still lands on the resting shadow
 /// [`popover_shadow`] gives every other popup.
 ///
-/// # Departures from shadcn
+/// # Presentation
 ///
-/// - shadcn also scales the surface up from 95% (`zoom-in-95`). GPUI has no
-///   element transform — only images and SVGs take a `TransformationMatrix` —
-///   so there is nothing to scale a subtree with, and the fade and slide carry
-///   the motion on their own.
+/// - Bisim: on glass surfaces a short centered zoom replaces the vertical
+///   slide. The fully resolved anchor remains fixed throughout.
 /// - There is no exit motion. A closing dropdown stops being rendered in the
 ///   same frame its state flips, so playing one would mean keeping the surface
 ///   mounted past the close, which is a change to how each of these components
@@ -91,6 +91,13 @@ pub(crate) fn dropdown_popup(
     // Read out here: the animation runs long after `cx` is gone.
     let ring = popover_ring(cx);
 
+    if crate::popup_zoom::enabled(cx) {
+        return dropdown_positioner(bounds).child(crate::popup_zoom::popup(id, move |delta| {
+            surface
+                .shadow(popover_shadow(ring, delta * delta * delta))
+                .into_any_element()
+        }));
+    }
     dropdown_positioner(bounds).child(surface.with_animation(
         id,
         Animation::new(DROPDOWN_ENTER_DURATION).with_easing(ease_out_cubic),
@@ -401,6 +408,15 @@ impl RenderOnce for Popover {
                             .inset_0()
                             .size_full(),
                         )
+                    })
+                    // Bisim: a bare host hands presentation to its content.
+                    // DropdownMenu and the server header both host PopupMenu.
+                    .map(|surface| {
+                        if appearance && crate::popup_zoom::enabled(cx) {
+                            soft_zoom(ElementId::View(cx.entity_id()), surface)
+                        } else {
+                            surface.into_any_element()
+                        }
                     })
             })
             .when_some(self.trigger, |this, trigger| this.trigger_with(trigger))
@@ -958,6 +974,36 @@ mod tests {
                     cx,
                 ))
             })
+        }
+    }
+
+    /// Bisim: dropdown motion must leave the trigger and its menu anchored.
+    #[cfg(feature = "gpui-fast")]
+    #[gpui::test]
+    fn glass_dropdown_keeps_the_same_position_on_open_and_reopen(cx: &mut gpui::TestAppContext) {
+        cx.update(|cx| {
+            crate::init(cx);
+            cx.set_global(crate::SurfaceGlass {
+                glass: gpui::Glass::default(),
+                tint: gpui::transparent_black(),
+            });
+        });
+        let executor = cx.executor();
+        let (view, window) = cx.add_window_view(|_, _| Harness { open: true });
+        window.update(crate::test_redraw);
+        let first = window.debug_bounds("surface").unwrap();
+        executor.advance_clock(crate::popup_zoom::ENTER);
+        window.update(crate::test_redraw);
+        assert_eq!(window.debug_bounds("surface"), Some(first));
+        for open in [false, true] {
+            window.update(|window, cx| {
+                view.update(cx, |this, cx| {
+                    this.open = open;
+                    cx.notify();
+                });
+                crate::test_redraw(window, cx);
+            });
+            assert_eq!(window.debug_bounds("surface"), open.then_some(first));
         }
     }
 

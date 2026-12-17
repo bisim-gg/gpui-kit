@@ -1905,6 +1905,20 @@ impl Render for PopupMenu {
             .when(self.scrollable, |this| {
                 this.vertical_scrollbar(&self.scroll_handle)
             })
+            // Bisim: animate the measured panel once per menu entity.
+            // Submenus paint separately and keep their own opening time.
+            .map(|surface| {
+                if crate::popup_zoom::enabled(cx) {
+                    let ring = crate::styled::popover_ring(cx);
+                    crate::popup_zoom::popup(gpui::ElementId::View(cx.entity_id()), move |delta| {
+                        surface
+                            .shadow(crate::styled::popover_shadow(ring, delta * delta * delta))
+                            .into_any_element()
+                    })
+                } else {
+                    surface.into_any_element()
+                }
+            })
     }
 }
 

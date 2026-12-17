@@ -243,6 +243,14 @@ fn render_tooltip(
                 )
                 .into_any_element()
         }
+        // Bisim: zoom only on entry. Hovering across adjacent controls
+        // keeps the existing tooltip and its continuous size transition.
+        BaseTooltipTransition::Enter { epoch } if crate::popup_zoom::enabled(cx) => {
+            crate::popover::soft_zoom(
+                ElementId::NamedInteger("tooltip-enter".into(), epoch as u64),
+                div().child(content_view).on_prepaint(record_size),
+            )
+        }
         BaseTooltipTransition::Enter { epoch } => EffectTransition::new(ENTER_DURATION)
             .ease(ease_out_cubic)
             .slide_y(px(4.), px(0.))
@@ -641,6 +649,50 @@ mod tests {
             wait(&mut cx);
             assert_tooltip_shown(&mut cx, shown);
         }
+    }
+
+    /// Bisim: track the actual tooltip quad through the opening animation.
+    /// A slide changes its center, while a fade alone keeps the same width.
+    #[cfg(feature = "gpui-fast")]
+    #[gpui::test]
+    fn glass_tooltip_zooms_without_vertical_travel(cx: &mut TestAppContext) {
+        let (mut cx, _view) = open_adjacent_triggers(cx);
+        cx.update(|_, cx| {
+            cx.set_reduce_motion(false);
+            cx.set_global(crate::SurfaceGlass {
+                glass: gpui::Glass::default(),
+                tint: gpui::rgb(0x123456).into(),
+            });
+            super::TooltipDefaults::new()
+                .with_show_delay(Duration::ZERO)
+                .install(cx);
+        });
+        cx.simulate_mouse_move(point(px(50.), px(25.)), None, Default::default());
+        cx.run_until_parked();
+        draw(&mut cx);
+        let sample = |cx: &mut VisualTestContext, elapsed| {
+            cx.executor().advance_clock(elapsed);
+            cx.update(crate::test_redraw);
+            cx.update(|window, _| {
+                let marker: gpui::Hsla = gpui::rgb(TOOLTIP_COLORS[0]).into();
+                window
+                    .painted_quads()
+                    .into_iter()
+                    .find_map(|quad| {
+                        let mut color = quad.background.as_solid()?;
+                        let alpha = color.a;
+                        color.a = 1.;
+                        (color == marker).then_some((quad.bounds, alpha))
+                    })
+                    .expect("tooltip is painted")
+            })
+        };
+        let (opening, alpha) = sample(&mut cx, Duration::from_millis(40));
+        let (resting, full) = sample(&mut cx, crate::popup_zoom::ENTER);
+        assert!(alpha > 0. && alpha < 1.);
+        assert_eq!(full, 1.);
+        assert!(opening.size.width < resting.size.width);
+        assert!((opening.center().y.0 - resting.center().y.0).abs() < 0.1);
     }
 
     #[gpui::test]
