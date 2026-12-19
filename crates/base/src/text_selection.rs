@@ -224,6 +224,7 @@ pub struct TextSelectionRegistration {
     paint_order: bool,
     text_bounds: Vec<Bounds<Pixels>>,
     self_scroll: bool,
+    viewport_edges: bool,
     selection_edges: Option<(Bounds<Pixels>, Bounds<Pixels>)>,
     rendered: Option<WeakEntity<RenderedMarker>>,
 }
@@ -240,6 +241,7 @@ impl TextSelectionRegistration {
             paint_order: false,
             text_bounds: Vec::new(),
             self_scroll: false,
+            viewport_edges: false,
             selection_edges: None,
             rendered: None,
         }
@@ -298,6 +300,13 @@ impl TextSelectionRegistration {
     /// Sets the opaque selection scope.
     pub fn with_scope(mut self, scope: TextSelectionScopeId) -> Self {
         self.scope = scope;
+        self
+    }
+
+    /// Uses the content mask as the scroll viewport during selection.
+    /// Virtual lists may have no partly clipped text at either edge.
+    pub fn with_viewport_edges(mut self, enabled: bool) -> Self {
+        self.viewport_edges = enabled;
         self
     }
 
@@ -1017,8 +1026,9 @@ impl TextSelectionHandle {
             .map(|item| item.fallback)
     }
 
-    // Rich text renders its own selection; retain geometry only for word hit testing.
-    pub(crate) fn set_hit_test_runs(&self, runs: &[TextSelectionRun], cx: &mut App) {
+    /// Retains run geometry for word and line hit testing. Custom renderers
+    /// that paint and copy from snapshots can skip the standard projection.
+    pub fn set_hit_test_runs(&self, runs: &[TextSelectionRun], cx: &mut App) {
         *self.0.read(cx).runs.borrow_mut() = runs.to_vec();
     }
 
@@ -1026,7 +1036,7 @@ impl TextSelectionHandle {
     /// selected for itself, from the caret `start` to the caret `end` in
     /// window coordinates, extend the selection by the same unit through the
     /// window selection, as a shift-click after it does.
-    pub(crate) fn hold_multi_click(
+    pub fn hold_multi_click(
         &self,
         start: Bounds<Pixels>,
         end: Bounds<Pixels>,
@@ -2345,9 +2355,15 @@ impl WindowSelectionState {
             return;
         };
         let (start_height, end_height) = unit.row_heights;
-        let before =
-            position.y < start.y || (position.y < start.y + start_height && position.x < start.x);
-        let after = position.y >= end.y + end_height || (position.y >= end.y && position.x > end.x);
+        // A right-to-left word has its logical start on the right. A drag
+        // within that word must leave the original local selection intact.
+        let reversed = start.y == end.y && start.x > end.x;
+        let before = position.y < start.y
+            || (position.y < start.y + start_height
+                && if reversed { position.x > start.x } else { position.x < start.x });
+        let after = position.y >= end.y + end_height
+            || (position.y >= end.y
+                && if reversed { position.x < end.x } else { position.x > end.x });
         if !before && !after {
             // A participant's own multi-click selection stands until the
             // pointer leaves it.
@@ -2752,6 +2768,9 @@ impl WindowSelectionState {
         // Farther than any pointer position, for a side with no edge.
         const NO_EDGE: Pixels = px(1e7);
         let anchor_mask = anchor.hitbox.content_mask.bounds;
+        if anchor.viewport_edges {
+            return Some(anchor_mask);
+        }
         let mut top = None::<Pixels>;
         let mut bottom = None::<Pixels>;
         for participant in self.participants.borrow().values() {
