@@ -718,9 +718,15 @@ mod tests {
                 let _ = window.draw(cx);
             });
             select_line(cx);
-            // drawn again: a cached control is replayed, not drawn
+            // Fast replays an unchanged child even if its parent redraws.
+            // Dirty the control itself to exercise the redraw branch.
             let drawn = renders.get();
-            view.update(cx, |_, cx| cx.notify());
+            view.update(cx, |view, cx| {
+                if !cached {
+                    view.control.update(cx, |_, cx| cx.notify());
+                }
+                cx.notify();
+            });
             assert_eq!(selected(cx), "alpha beta");
             assert_eq!(renders.get() == drawn, cached);
 
